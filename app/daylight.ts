@@ -37,6 +37,57 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
+// Low-frequency HDR radiance, not a second sun. A broad sky glow produces
+// area-sized reflections on glazing, satin paint and tile, while the actual
+// directional light remains the sole source of mapped outdoor shadows.
+function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3) {
+  if (!renderer.extensions.has("EXT_color_buffer_float")) return undefined;
+  const w = 256,
+    h = 128;
+  const data = new Uint16Array(w * h * 4);
+  const position = new THREE.Vector3();
+  const color = new THREE.Color();
+  const sky = new THREE.Color(0x71a1dc).multiplyScalar(1.42);
+  const horizon = new THREE.Color(0xe4f0ff).multiplyScalar(1.12);
+  const earth = new THREE.Color(0x9d8e74).multiplyScalar(0.61);
+  const aureole = new THREE.Color(0xffedcf).multiplyScalar(2.65);
+  for (let y = 0; y < h; y++) {
+    const latitude = ((y + 0.5) / h - 0.5) * Math.PI;
+    const elevation = Math.sin(latitude);
+    const radial = Math.cos(latitude);
+    for (let x = 0; x < w; x++) {
+      const longitude = ((x + 0.5) / w - 0.5) * Math.PI * 2;
+      position.set(Math.cos(longitude) * radial, elevation, Math.sin(longitude) * radial);
+      if (elevation > 0) {
+        color.copy(horizon).lerp(sky, Math.pow(elevation, 0.48));
+        const glow = Math.pow(Math.max(0, position.dot(sun)), 17) * 0.72;
+        color.r += aureole.r * glow;
+        color.g += aureole.g * glow;
+        color.b += aureole.b * glow;
+      } else {
+        color.copy(horizon).lerp(earth, Math.min(1, -elevation * 3.8));
+      }
+      const i = (y * w + x) * 4;
+      data[i] = THREE.DataUtils.toHalfFloat(color.r);
+      data[i + 1] = THREE.DataUtils.toHalfFloat(color.g);
+      data[i + 2] = THREE.DataUtils.toHalfFloat(color.b);
+      data[i + 3] = 0x3c00;
+    }
+  }
+  const input = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+  input.colorSpace = THREE.LinearSRGBColorSpace;
+  input.mapping = THREE.EquirectangularReflectionMapping;
+  input.minFilter = input.magFilter = THREE.LinearFilter;
+  input.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  try {
+    return pmrem.fromEquirectangular(input);
+  } finally {
+    pmrem.dispose();
+    input.dispose();
+  }
+}
+
 /** A fixed daylight study, not a geographic/time-of-day simulation. */
 export function createDaylight(
   scene: THREE.Scene,
@@ -49,6 +100,8 @@ export function createDaylight(
     type: renderer.shadowMap.type,
     autoUpdate: renderer.shadowMap.autoUpdate,
     exposure: renderer.toneMappingExposure,
+    environment: scene.environment,
+    environmentIntensity: scene.environmentIntensity,
   };
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -59,6 +112,12 @@ export function createDaylight(
   // An oblique sun reaches the low-Z and west-facing windows; the opposite rooms
   // retain cool skylight instead of receiving equally bright direct light.
   const direction = new THREE.Vector3(-0.49, 0.62, -0.61).normalize();
+  let environment: THREE.WebGLRenderTarget | undefined;
+  try {
+    environment = daylightEnvironment(renderer, direction);
+  } catch (error) {
+    console.warn("Daylight environment not available", error);
+  }
   const skyGeometry = new THREE.SphereGeometry(1, 32, 16);
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
@@ -120,21 +179,31 @@ export function createDaylight(
 
   // Distinguish cool diffuse skylight from the weaker, warmer ground bounce,
   // leaving room for local window bounce and ambient occlusion in the interiors.
-  const skyFill = new THREE.HemisphereLight(0xd8eaff, 0xa39a85, 0.84);
+  const skyFill = new THREE.HemisphereLight(0xe0edff, 0xbcaa93, 0.84);
   skyFill.name = "Sky and ground bounce";
   const ambient = new THREE.AmbientLight(0xfff6eb, 0.095);
   ambient.name = "Diffuse interior bounce";
   scene.add(sky, sun, sun.target, skyFill, ambient);
   return {
     sun,
-    setPlanMode(on: boolean) {
-      sky.visible = !on;
+    setView(plan: boolean, inside: boolean) {
+      sky.visible = !plan;
+      // The global environment supplies material response, not unshadowed
+      // full-intensity skylight through roofs. Windows light enclosed rooms.
+      scene.environment = plan ? prior.environment : (environment?.texture ?? prior.environment);
+      scene.environmentIntensity =
+        plan || !environment ? prior.environmentIntensity : inside ? 0.27 : 0.55;
+      skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.4 : 0.53;
+      ambient.intensity = inside ? 0.11 : 0.095;
     },
     invalidateShadows() {
       renderer.shadowMap.needsUpdate = true;
     },
     dispose() {
       scene.remove(sky, sun, sun.target, skyFill, ambient);
+      scene.environment = prior.environment;
+      scene.environmentIntensity = prior.environmentIntensity;
+      environment?.dispose();
       skyGeometry.dispose();
       skyMaterial.dispose();
       sun.shadow.dispose();

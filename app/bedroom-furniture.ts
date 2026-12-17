@@ -62,13 +62,17 @@ function wovenFabric(knitted: boolean) {
       const warp = tau * (px * (knitted ? 13 : 29));
       const weft = tau * (py * (knitted ? 18 : 37));
       const crossing = Math.cos(warp * 2 + 0.67 * Math.cos(weft)) * Math.cos(weft * 0.5);
-      const braid = Math.cos(2 * warp + Math.sin(weft * 0.5) * 1.65) * 0.63 + 0.22 * Math.cos(weft);
+      // Crossing yarn tracks create a woven chevron without high-contrast dots.
+      const braid =
+        Math.cos(2 * warp + Math.sin(weft) * 0.86) * 0.53 +
+        0.14 * Math.cos(2 * warp - Math.sin(weft) * 0.86) +
+        0.1 * Math.cos(weft);
       const pattern = knitted
         ? braid
         : 0.38 * crossing + 0.28 * Math.cos(warp) + 0.22 * Math.cos(weft);
       const p = (y * size + x) * 4;
       const bump = 142 + 74 * pattern + fleck * 24;
-      const tone = 233 + (knitted ? 28 : 12) * pattern + fleck * 12;
+      const tone = 239 + (knitted ? 12 : 9) * pattern + fleck * 7;
       relief.set([bump, bump, bump, 255], p);
       yarn.set([tone, tone, tone, 255], p);
     }
@@ -79,7 +83,7 @@ function wovenFabric(knitted: boolean) {
     map.generateMipmaps = true;
     map.minFilter = THREE.LinearMipmapLinearFilter;
     map.magFilter = THREE.LinearFilter;
-    map.repeat.set(knitted ? 1 : 2, knitted ? 1 : 2);
+    map.repeat.set(knitted ? 2 : 2.5, knitted ? 3 : 2.5);
     if (srgb) map.colorSpace = THREE.SRGBColorSpace;
     map.needsUpdate = true;
     return map;
@@ -122,7 +126,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       roughness: 0.93,
       ...(knitted ? knit : linen),
       bumpScale,
-      sheen: knitted ? 0.48 : 0.33,
+      sheen: knitted ? 0.28 : 0.24,
       sheenRoughness: 0.97,
       sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.32),
     });
@@ -130,8 +134,8 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
   const upholsteryStitch = fabric(0xbdab96, 0.002);
   const duvet = fabric(0xf2eee6, 0.004);
   const pillow = fabric(0xece7df, 0.0025);
-  const olive = fabric(0x72795e, 0.014, true);
-  const sage = fabric(0x999e84, 0.01, true);
+  const olive = fabric(0x777d5d, 0.0038, true);
+  const sage = fabric(0x939777, 0.0032, true);
   const oak = new THREE.MeshStandardMaterial({ color: 0xd7b88c, map: grain, roughness: 0.67 });
   const neutral = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.69 });
   const pages = new THREE.MeshStandardMaterial({ color: 0xeee4d1, roughness: 0.96 });
@@ -259,14 +263,18 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         lift =
           folds *
           top *
-          (0.56 * Math.sin(7.7 * Math.PI * asym) + 0.27 * Math.cos(13.9 * Math.PI * asym + 3 * v)) *
+          (0.74 * Math.sin(6.6 * Math.PI * v + 1.4 * asym) +
+            0.24 * Math.cos(13.9 * Math.PI * v + 3 * asym)) *
           (0.35 + 0.65 * Math.sin(Math.PI * v));
         lift -= 0.087 * Math.pow(Math.abs(2 * centerU), 6) * (0.7 + 0.3 * Math.cos(v * 5.2));
         // Let the thicker lower hem hang over the soft border, inside the bed footprint.
         lift -= 0.025 * THREE.MathUtils.smoothstep(v, 0.77, 1);
+        // Roll the upper lip into this same cloth surface, avoiding intersecting hems.
+        lift += 0.018 * Math.exp(-(((v - 0.075) / 0.055) ** 2)) * top;
       } else if (isPillow) {
         const squish =
-          0.4 + 0.69 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
+          0.59 +
+          0.42 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
         vtx.y *= squish;
         lift =
           (0.57 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
@@ -413,7 +421,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0,
       0.484,
       d * 0.137,
-      0.054,
+      0.032,
     );
     soft(
       a,
@@ -434,34 +442,34 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         a,
         "Ivory pillow",
         w * 0.414,
-        0.185,
-        d * 0.235,
-        0.072,
+        0.155,
+        d * 0.232,
+        0.043,
         pillow,
         x,
-        0.61,
-        -d * 0.322,
+        0.73,
+        -d * 0.318,
         0.014,
         x,
       );
-      linens.rotation.x = -0.32 + x * 0.07;
+      linens.rotation.x = -1.1 + x * 0.05;
       linens.rotation.y = x * 0.27;
       linens.rotation.z = -x * 0.19;
       const accent = soft(
         a,
         "Olive cushion",
         w * 0.245,
-        0.16,
-        d * 0.191,
-        0.064,
+        0.112,
+        d * 0.178,
+        0.033,
         x > 0 ? olive : sage,
         x * 0.83,
-        0.65,
-        -d * 0.252,
+        0.69,
+        -d * 0.233,
         0.011,
         x + 1,
       );
-      accent.rotation.x = -0.61 + x * 0.12;
+      accent.rotation.x = -1.02 + x * 0.12;
       accent.rotation.y = -x * 0.26;
       accent.rotation.z = x * 0.28;
     }
@@ -476,23 +484,25 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0,
       0.616,
       d * 0.326,
-      0.038,
+      0.033,
       1.3,
     );
-    soft(
+    const lumbar = soft(
       a,
-      "Throw turned edge",
-      w * 0.89,
-      0.029,
-      d * 0.057,
-      0.016,
+      "Sage lumbar cushion",
+      w * 0.27,
+      0.094,
+      d * 0.125,
+      0.027,
       sage,
-      0,
-      0.646,
-      d * 0.218,
-      0.009,
-      2.1,
+      -w * 0.019,
+      0.642,
+      -d * 0.162,
+      0.007,
+      0.92,
     );
+    lumbar.rotation.x = -0.91;
+    lumbar.rotation.y = -0.05;
   }
 
   for (const n of [1, 2]) {
