@@ -60,7 +60,7 @@ function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, 
       position.set(Math.cos(longitude) * radial, elevation, Math.sin(longitude) * radial);
       if (indoor) {
         // Pre-filtered interior radiance: warm oak below, pale ceiling,
-        // a broad vertical skylight lobe around -Z. Rotate once per room.
+        // a broad vertical skylight lobe around -Z. Fixed in world space.
         const vertical = THREE.MathUtils.smoothstep(elevation, -0.6, 0.4);
         color.setRGB(0.22 + 0.09 * vertical, 0.145 + 0.15 * vertical, 0.087 + 0.19 * vertical);
         const facing = Math.max(0, -position.z);
@@ -123,7 +123,6 @@ export function createDaylight(
     type: renderer.shadowMap.type,
     autoUpdate: renderer.shadowMap.autoUpdate,
     exposure: renderer.toneMappingExposure,
-    rotation: scene.environmentRotation.y,
     environment: scene.environment,
     environmentIntensity: scene.environmentIntensity,
   };
@@ -138,7 +137,6 @@ export function createDaylight(
   const direction = new THREE.Vector3(-0.49, 0.62, -0.61).normalize();
   let environment: THREE.WebGLRenderTarget | undefined;
   let interior: THREE.WebGLRenderTarget | undefined;
-  let useInterior = false;
   try {
     environment = daylightEnvironment(renderer, direction);
     if (quality === "high") interior = daylightEnvironment(renderer, direction, true);
@@ -173,7 +171,7 @@ export function createDaylight(
   sun.target.position.copy(target);
   const resolution = quality === "high" ? 2048 : quality === "low" ? 1024 : 1536;
   sun.shadow.mapSize.set(resolution, resolution);
-  // Switching the active window must not invalidate the sun atlas.
+  // The sun only needs a redraw after scene changes.
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
   sun.shadow.bias = -0.00015;
@@ -213,15 +211,11 @@ export function createDaylight(
   scene.add(sky, sun, sun.target, skyFill, ambient);
   return {
     sun,
-    setAperture(pane?: { nx: number; nz: number }) {
-      useInterior = !!pane && !!interior;
-      scene.environmentRotation.y = pane && useInterior ? Math.atan2(pane.nx, pane.nz) : 0;
-    },
     setView(plan: boolean, inside: boolean) {
       sky.visible = !plan;
       // The global environment supplies material response, not unshadowed
       // full-intensity skylight through roofs. Windows light enclosed rooms.
-      const lit = inside && useInterior;
+      const lit = inside && !!interior;
       scene.environment = plan
         ? prior.environment
         : lit
@@ -232,13 +226,12 @@ export function createDaylight(
       skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.26 : 0.53;
       ambient.intensity = inside ? 0.105 : 0.095;
     },
-    invalidateShadows(geometryChanged = true) {
-      if (geometryChanged) sun.shadow.needsUpdate = true;
+    invalidateShadows() {
+      sun.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
     },
     dispose() {
       scene.remove(sky, sun, sun.target, skyFill, ambient);
-      scene.environmentRotation.y = prior.rotation;
       scene.environment = prior.environment;
       scene.environmentIntensity = prior.environmentIntensity;
       interior?.dispose();

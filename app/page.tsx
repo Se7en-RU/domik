@@ -929,7 +929,17 @@ function Scene({
       );
       return;
     }
+    // A software rasterizer can report many CPU cores and full WebGL support.
+    // Choose once, before creating any lighting resources or warming programs.
+    const gl = renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const softwareRenderer =
+      info &&
+      /swiftshader|llvmpipe|softpipe|microsoft basic render driver/i.test(
+        gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+      );
     const fullLighting =
+      !softwareRenderer &&
       matchMedia("(pointer: fine)").matches &&
       (navigator.hardwareConcurrency || 8) > 4 &&
       renderer.capabilities.maxTextures >= 16 &&
@@ -1126,6 +1136,7 @@ function Scene({
             z: point[1],
             y: storyY + opening.sill + opening.height * 0.5,
             floorY,
+            ceilingY: floorY + roomHeight(room, spec),
             nx,
             nz,
             width: opening.width,
@@ -1136,34 +1147,13 @@ function Scene({
         }
       }
     }
-    // These are two labels in one open ground-floor volume. Both viewpoints
-    // should see the same lights, including when walking across the boundary.
-    const openPlanWindows = [
-      ...(windowByRoom.get("F1-LIVING") ?? []),
-      ...(windowByRoom.get("F1-KITCHEN") ?? []),
-    ].sort((a, b) => b.width * b.height - a.width * a.height || b.x - a.x);
-    windowByRoom.set("F1-LIVING", openPlanWindows);
-    windowByRoom.set("F1-KITCHEN", openPlanWindows);
-    const sunDirection = daylight.sun.position
-      .clone()
-      .sub(daylight.sun.target.position)
-      .normalize();
-    const windowLighting = createWindowLighting(scene, windowByRoom, sunDirection, fullLighting);
-    let litRoom = "";
-    const updateInteriorLight = (id: string) => {
-      if (litRoom === id) return;
-      litRoom = id;
-      windowLighting.setRoom(id);
-      daylight.setAperture(windowByRoom.get(id)?.[0]);
-      if (fullLighting) daylight.invalidateShadows(false);
-      needsDraw = true;
-    };
+    const windowLighting = createWindowLighting(scene, windowByRoom, modelBounds, fullLighting);
     let queuedBedroomShot: BedroomShot | undefined;
     let queuedReferenceShot: ReferenceView | undefined;
     let shownDesign: InteriorDesign | undefined;
     let walking = false;
     let visibleMeshes: THREE.Mesh[] = [];
-    let lastVisibility: object | undefined;
+    let lastVisibility: typeof latest.current | undefined;
     let needsAppearance = true;
     const labelPoint = new THREE.Vector3();
     const lastCameraPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -1400,7 +1390,6 @@ function Scene({
       },
       clearMeasure: resetMeasurement,
     };
-    onReady(api);
     let hasViewportSize = false;
     const resize = () => {
       const w = el.clientWidth,
@@ -1426,8 +1415,11 @@ function Scene({
     function animate() {
       if (!live) return;
       frame = requestAnimationFrame(animate);
+      renderFrame(false);
+    }
+    function renderFrame(preload: boolean) {
       const s = latest.current;
-      const isWalk = s.view === "walk";
+      const isWalk = preload || s.view === "walk";
       const floor = isWalk ? "all" : s.floor;
       const split = !isWalk && floor === "all" && s.split;
       floors[1].visible = true;
@@ -1443,7 +1435,7 @@ function Scene({
         });
         needsAppearance = true;
       }
-      if (walking !== isWalk) {
+      if (!preload && walking !== isWalk) {
         walking = isWalk;
         stopCameraTransition();
         controls.enabled = !isWalk;
@@ -1463,42 +1455,23 @@ function Scene({
         focus(queuedReferenceShot);
         queuedReferenceShot = undefined;
       }
-      const isPlan = s.view === "plan";
+      const isPlan = !preload && s.view === "plan";
       grid.visible = isPlan;
       lawn.visible = !isPlan;
       scene.fog = isPlan ? null : horizonFog;
       lowerCut.constant = 1.15;
       upperCut.constant = floors[2].position.y + 1.15;
       if (isWalk) {
-        walk.update();
-        const pos = camera.position;
-        const eyeFloor = pos.y > levelTwo + 0.72 ? 2 : 1;
-        const currentRoom = spec.rooms.find(
-          (r) => r.floor === eyeFloor && pointInPolygon([pos.x, pos.z], r.polygon),
-        );
-        const isBedroom = currentRoom?.id === BEDROOM;
-        updateInteriorLight(currentRoom?.id ?? "");
-        const detailed = isBedroom || isReferenceView(currentRoom?.id ?? "");
-        const framing =
-          detailed && camera.aspect < 0.9
-            ? 86
-            : currentRoom?.id === spec.garage.roomId
-              ? 71
-              : currentRoom?.id === "F1-OFFICE"
-                ? 74
-                : 62;
-        if (camera.fov !== framing) {
+        if (!preload) walk.update();
+        // Never switch lens, exposure or lighting at a room boundary.
+        const framing = camera.aspect < 0.9 ? 86 : 62;
+        if (!preload && camera.fov !== framing) {
           camera.fov = framing;
           camera.updateProjectionMatrix();
           needsDraw = true;
         }
-        const exposure = isBedroom ? 1.15 : currentRoom ? 1.11 : 1.02;
-        if (renderer.toneMappingExposure !== exposure) {
-          renderer.toneMappingExposure = exposure;
-          needsDraw = true;
-        }
+        renderer.toneMappingExposure = 1.12;
       } else {
-        updateInteriorLight("");
         renderer.toneMappingExposure = 1.02;
         if (desiredPos && desiredTarget) {
           camera.position.lerp(desiredPos, 0.15);
@@ -1511,18 +1484,25 @@ function Scene({
         controls.update();
       }
       daylight.setView(isPlan, isWalk);
+      windowLighting.setWalking(isWalk);
       bedroomDetails.lights.visible =
-        (isWalk ? litRoom === BEDROOM : !isPlan && floor !== "1" && !split) &&
-        s.furniture &&
-        s.showOriginal;
-      kitchenLights.visible =
-        isWalk && ["F1-KITCHEN", "F1-LIVING"].includes(litRoom) && s.furniture && s.showOriginal;
-      office.lights.visible = isWalk && litRoom === "F1-OFFICE";
-      for (const light of garageLights) light.visible = isWalk && litRoom === spec.garage.roomId;
+        (isWalk || (!isPlan && floor !== "1" && !split)) && s.furniture && s.showOriginal;
+      kitchenLights.visible = isWalk && s.furniture && s.showOriginal;
+      office.lights.visible = isWalk;
+      for (const light of garageLights) light.visible = isWalk;
       if (needsAppearance || lastVisibility !== s) {
+        const previous = lastVisibility;
+        const changed =
+          needsAppearance ||
+          !previous ||
+          previous.furniture !== s.furniture ||
+          previous.showOriginal !== s.showOriginal ||
+          previous.equipment !== s.equipment ||
+          previous.windows !== s.windows;
         needsAppearance = false;
-        lastVisibility = s;
-        daylight.invalidateShadows();
+        lastVisibility = preload ? undefined : s;
+        if (!isWalk || previous?.view !== "walk" || changed) daylight.invalidateShadows();
+        if (changed && !preload && previous) windowLighting.invalidate();
         needsDraw = true;
         referenceSurfaces.apply(
           (id, surface) =>
@@ -1570,6 +1550,7 @@ function Scene({
           if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+          windowLighting.attach(mat);
           // Atmospheric haze softens the distant lawn, not the house during a tall mobile orbit.
           if (mat.fog) {
             mat.fog = false;
@@ -1601,6 +1582,10 @@ function Scene({
           }
         }
       }
+      if (preload) {
+        warmWalk();
+        return;
+      }
       if (
         !needsDraw &&
         camera.position.equals(lastCameraPosition) &&
@@ -1623,7 +1608,36 @@ function Scene({
         div.classList.toggle("selected", s.selected === r.id);
       }
     }
+    // Submit every visible walk mesh once, including off-camera rooms.
+    // A tiny colour pass uploads real buffers/textures, warms the PBR programs
+    // and fills the real shadow targets. Use the same output path as draw().
+    function warmWalk() {
+      const culled: THREE.Object3D[] = [];
+      const viewport = renderer.getViewport(new THREE.Vector4());
+      const target =
+        shading && latest.current.deepShadows
+          ? new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType })
+          : null;
+      try {
+        scene.traverseVisible((o) => {
+          if (o.frustumCulled && o instanceof THREE.Mesh) {
+            culled.push(o);
+            o.frustumCulled = false;
+          }
+        });
+        if (target) renderer.setRenderTarget(target);
+        else renderer.setViewport(0, 0, 2, 2);
+        renderer.render(scene, camera);
+      } finally {
+        for (const o of culled) o.frustumCulled = true;
+        renderer.setRenderTarget(null);
+        renderer.setViewport(viewport);
+        target?.dispose();
+      }
+    }
+    renderFrame(true);
     animate();
+    onReady(api);
     return () => {
       live = false;
       cancelAnimationFrame(frame);
