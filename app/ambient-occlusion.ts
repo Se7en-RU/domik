@@ -3,7 +3,7 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 
 // Reuse the depth from the colour render: no second draw of the whole house.
-// A smaller AO buffer keeps fine surfaces and anti-aliasing in the colour pass.
+// A smaller AO buffer leaves enough budget to multisample the colour pass.
 export function createAmbientOcclusion(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -11,6 +11,27 @@ export function createAmbientOcclusion(
   desktop: boolean,
 ) {
   if (!renderer.extensions.has("EXT_color_buffer_float")) return null;
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  // MAX_SAMPLES alone reports only a device limit. The HDR and depth
+  // attachments must support the same sample count for a complete framebuffer.
+  const hdrSamples = gl.getInternalformatParameter(
+    gl.RENDERBUFFER,
+    gl.RGBA16F,
+    gl.SAMPLES,
+  ) as Int32Array;
+  const depthSamples = gl.getInternalformatParameter(
+    gl.RENDERBUFFER,
+    gl.DEPTH_COMPONENT24,
+    gl.SAMPLES,
+  ) as Int32Array;
+  const supported = Array.from(hdrSamples).filter(
+    (n) => n > 1 && n <= 4 && depthSamples.includes(n),
+  );
+  const samples = supported.length
+    ? desktop
+      ? Math.max(...supported)
+      : Math.min(...supported)
+    : 0;
   const depth = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
   depth.minFilter = depth.magFilter = THREE.NearestFilter;
   const buffer = new THREE.WebGLRenderTarget(2, 2, {
@@ -19,35 +40,41 @@ export function createAmbientOcclusion(
     magFilter: THREE.LinearFilter,
     depthTexture: depth,
     depthBuffer: true,
-    // Preserve the single-sample depth texture in the same pass on all drivers.
-    samples: 0,
+    samples,
+    resolveDepthBuffer: true,
   });
+  // r180 still uses its own (unrendered) normal target in setSize/dispose.
   const ao = new GTAOPass(scene, camera, 2, 2);
   ao.setGBuffer(depth);
   ao.output = GTAOPass.OUTPUT.Off;
   ao.updateGtaoMaterial({
-    radius: 0.47,
-    thickness: 0.42,
+    radius: 0.34,
+    thickness: 0.24,
     distanceFallOff: 0.7,
     distanceExponent: 1.65,
-    scale: 1.45,
-    samples: desktop ? 16 : 8,
+    scale: 1.08,
+    samples: desktop ? 16 : 12,
     screenSpaceRadius: false,
   });
   ao.updatePdMaterial({
-    samples: desktop ? 12 : 8,
+    samples: desktop ? 16 : 12,
     rings: 2,
-    radius: desktop ? 4.5 : 3.5,
+    radius: desktop ? 4.5 : 4.0,
     radiusExponent: 1.25,
     depthPhi: 1.5,
     normalPhi: 2.8,
     lumaPhi: 5.5,
   });
   const mat = new THREE.ShaderMaterial({
+    defines: { DOMIK_POST_AA: samples === 0 ? 1 : 0 },
     uniforms: {
+      tDepth: { value: depth },
+      cameraNear: { value: camera.near },
+      cameraFar: { value: camera.far },
+      aoSize: { value: new THREE.Vector2(2, 2) },
       tColor: { value: buffer.texture },
       tOcclusion: { value: ao.gtaoMap },
-      amount: { value: desktop ? 0.72 : 0.56 },
+      amount: { value: desktop ? 0.58 : 0.47 },
       invSize: { value: new THREE.Vector2(0.5, 0.5) },
     },
     vertexShader: `
@@ -61,20 +88,59 @@ export function createAmbientOcclusion(
       varying vec2 vUv;
       uniform sampler2D tColor;
       uniform sampler2D tOcclusion;
+      uniform sampler2D tDepth;
+      uniform float cameraNear;
+      uniform float cameraFar;
+      uniform vec2 aoSize;
       uniform float amount;
       uniform vec2 invSize;
+
+      float viewDistance(vec2 uv) {
+        float depth = texture2D(tDepth, uv).x;
+        return (cameraFar * cameraNear) / (cameraFar - depth * (cameraFar - cameraNear));
+      }
+
+      // Preserve silhouettes and thin geometry when mapping low-res AO onto
+      // full-res colour. Ordinary linear interpolation leaks the occlusion
+      // from behind a radiator or window mullion onto its visible front.
+      vec2 aoTap(vec2 texel, vec2 offset, float centerDepth, float blend) {
+        vec2 uv = clamp((texel + offset + 0.5) / aoSize, 0.5 / aoSize, 1.0 - 0.5 / aoSize);
+        float depthDelta = abs(viewDistance(uv) - centerDepth);
+        float limit = 0.025 + centerDepth * 0.016;
+        float weight = blend * (1.0 - smoothstep(limit * 0.3, limit, depthDelta));
+        return vec2(texture2D(tOcclusion, uv).r * weight, weight);
+      }
+
+      float sampleOcclusion(vec2 uv) {
+        float depth = viewDistance(uv);
+        if (depth >= cameraFar * 0.999) return 1.0;
+        vec2 grid = uv * aoSize - 0.5;
+        vec2 texel = floor(grid);
+        vec2 f = fract(grid);
+        vec2 taps = aoTap(texel, vec2(0, 0), depth, (1.0 - f.x) * (1.0 - f.y))
+                  + aoTap(texel, vec2(0, 1), depth, (1.0 - f.x) * f.y)
+                  + aoTap(texel, vec2(1, 0), depth, f.x * (1.0 - f.y))
+                  + aoTap(texel, vec2(1, 1), depth, f.x * f.y);
+        float contact = (taps.x + max(0.0, 0.10 - taps.y)) / max(0.10, taps.y);
+        // Detail eventually becomes smaller than the low-res AO samples.
+        // Fade that unreliable distant contribution instead of letting it
+        // crawl across objects as the camera moves.
+        return mix(contact, 1.0, smoothstep(3.0, 10.0, depth));
+      }
       void main() {
         vec3 base = texture2D(tColor, vUv).rgb;
-        float contact = texture2D(tOcclusion, vUv).r;
-        // Feather subpixel edges of the lower-resolution colour pass without
-        // blurring broad texture or the contact term.
+        float contact = sampleOcclusion(vUv);
+        #if DOMIK_POST_AA == 1
+        // On devices that cannot multisample the HDR/depth attachments,
+        // smooth high-contrast colour edges with the single-sample fallback.
         vec3 dx = texture2D(tColor, vUv + vec2(invSize.x, 0.0)).rgb
                 + texture2D(tColor, vUv - vec2(invSize.x, 0.0)).rgb;
         vec3 dy = texture2D(tColor, vUv + vec2(0.0, invSize.y)).rgb
                 + texture2D(tColor, vUv - vec2(0.0, invSize.y)).rgb;
         float edge = min(0.20, length(base * 4.0 - dx - dy) * 0.16);
         base = mix(base, (dx + dy) * 0.25, edge);
-        float attenuation = mix(1.0, max(0.28, contact), amount);
+        #endif
+        float attenuation = mix(1.0, max(0.45, contact), amount);
         gl_FragColor = vec4(base * attenuation, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -86,23 +152,46 @@ export function createAmbientOcclusion(
   });
   const composite = new FullScreenQuad(mat);
 
+  let renderable = false;
   function resize(w: number, h: number) {
     const pixelRatio = renderer.getPixelRatio();
     const scale = Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
     const width = Math.max(2, Math.round(w * scale));
     const height = Math.max(2, Math.round(h * scale));
     buffer.setSize(width, height);
+    // Guard against driver-specific attachment combinations. Degrade the
+    // filter, then fall back to the ordinary canvas rather than a black view.
+    const previousTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(buffer);
+    renderable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    renderer.setRenderTarget(previousTarget);
+    if (!renderable && buffer.samples) {
+      buffer.dispose();
+      buffer.samples = 0;
+      mat.defines.DOMIK_POST_AA = 1;
+      mat.needsUpdate = true;
+      renderer.setRenderTarget(buffer);
+      renderable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      renderer.setRenderTarget(previousTarget);
+    }
     mat.uniforms.invSize.value.set(1 / width, 1 / height);
     const aoScale = Math.min(
       desktop ? 0.66 : 0.55,
       (desktop ? 820 : 450) / Math.max(width, height),
     );
-    ao.setSize(Math.max(2, Math.round(width * aoScale)), Math.max(2, Math.round(height * aoScale)));
+    const aoWidth = Math.max(2, Math.round(width * aoScale));
+    const aoHeight = Math.max(2, Math.round(height * aoScale));
+    ao.setSize(aoWidth, aoHeight);
+    mat.uniforms.aoSize.value.set(aoWidth, aoHeight);
   }
 
   return {
     resize,
     render() {
+      if (!renderable) {
+        renderer.render(scene, camera);
+        return;
+      }
       renderer.setRenderTarget(buffer);
       renderer.render(scene, camera);
       // The G-buffer is already filled above. Off suppresses the built-in
