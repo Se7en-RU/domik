@@ -153,11 +153,21 @@ export function createAmbientOcclusion(
   const composite = new FullScreenQuad(mat);
 
   let renderable = false;
-  function resize(w: number, h: number) {
+  let interactiveSamples = samples;
+  function resize(w: number, h: number, photo = false) {
     const pixelRatio = renderer.getPixelRatio();
-    const scale = Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
+    const scale = photo
+      ? pixelRatio
+      : Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
     const width = Math.max(2, Math.round(w * scale));
     const height = Math.max(2, Math.round(h * scale));
+    const targetSamples = photo ? 0 : interactiveSamples;
+    if (buffer.samples !== targetSamples) {
+      buffer.dispose();
+      buffer.samples = targetSamples;
+      mat.defines.DOMIK_POST_AA = targetSamples === 0 ? 1 : 0;
+      mat.needsUpdate = true;
+    }
     buffer.setSize(width, height);
     // Guard against driver-specific attachment combinations. Degrade the
     // filter, then fall back to the ordinary canvas rather than a black view.
@@ -168,6 +178,7 @@ export function createAmbientOcclusion(
     if (!renderable && buffer.samples) {
       buffer.dispose();
       buffer.samples = 0;
+      interactiveSamples = 0;
       mat.defines.DOMIK_POST_AA = 1;
       mat.needsUpdate = true;
       renderer.setRenderTarget(buffer);
@@ -177,7 +188,7 @@ export function createAmbientOcclusion(
     mat.uniforms.invSize.value.set(1 / width, 1 / height);
     const aoScale = Math.min(
       desktop ? 0.66 : 0.55,
-      (desktop ? 820 : 450) / Math.max(width, height),
+      (photo ? (desktop ? 1440 : 830) : desktop ? 820 : 450) / Math.max(width, height),
     );
     const aoWidth = Math.max(2, Math.round(width * aoScale));
     const aoHeight = Math.max(2, Math.round(height * aoScale));

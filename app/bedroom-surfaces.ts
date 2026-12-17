@@ -82,7 +82,7 @@ function oakTextures() {
       const j = mod(horizontal ? y : y - (n - 4), PERIOD);
       const salt = 39 + i * 19 + j * 57;
       const seed = hash(i, j);
-      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 21;
+      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 14;
       const warm = (hash(i + 73, j - 13) - 0.5) * 18;
       const seam = Math.min(run, 4 - run, width, 1 - width);
       const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.004, 0.025);
@@ -107,12 +107,12 @@ function oakTextures() {
         4 * rings;
       const k = py * size + px,
         offset = k * 4;
-      const joinDark = 18 * joint + 5 * bevel;
+      const joinDark = 12 * joint + 3 * bevel;
       color.set(
         [
-          178 + boardColor + warm * 0.35 + grain - joinDark,
-          147 + boardColor * 0.8 + grain - joinDark,
-          112 + boardColor * 0.67 - warm * 0.73 + grain * 0.8 - joinDark * 0.82,
+          196 + boardColor + warm * 0.35 + grain - joinDark,
+          164 + boardColor * 0.8 + grain - joinDark,
+          126 + boardColor * 0.67 - warm * 0.73 + grain * 0.8 - joinDark * 0.82,
           255,
         ],
         offset,
@@ -147,12 +147,13 @@ function limewashTextures() {
       const speckle = noise(u * 66, v * 66, 26, 66);
       const grit = hash(i, j);
       const k = i + j * size;
-      const tone = 223 + (broad - 0.5) * 34 + (brush - 0.5) * 22 + (speckle - 0.5) * 9;
+      // Hand-trowelled finish, not cloudy marble. Most variation is at grain scale.
+      const tone = 240 + (broad - 0.5) * 7 + (brush - 0.5) * 7 + (speckle - 0.5) * 6;
       cloud.set([tone + 3, tone + 1, tone - 3, 255], k * 4);
-      height[k] = (brush - 0.5) * 0.041 + (speckle - 0.5) * 0.053 + (grit - 0.5) * 0.016;
+      height[k] = (brush - 0.5) * 0.013 + (speckle - 0.5) * 0.026 + (grit - 0.5) * 0.008;
     }
   }
-  return { map: texture(cloud, size, true), normalMap: normalTexture(height, size, 3.5) };
+  return { map: texture(cloud, size, true), normalMap: normalTexture(height, size, 2.4) };
 }
 
 function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: boolean) {
@@ -217,9 +218,9 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
       }
       source = new THREE.MeshStandardMaterial({
         ...plaster,
-        color: finish === "olive" ? 0x758264 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
+        color: finish === "olive" ? 0x818368 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
         roughness: 0.98,
-        normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.16 : 0.55),
+        normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.12 : 0.36),
         side: THREE.DoubleSide,
       });
     }
