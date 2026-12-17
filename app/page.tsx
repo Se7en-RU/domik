@@ -19,7 +19,7 @@ import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
 import { createOfficeReference } from "./office-reference";
-import { createGarageReference } from "./garage-reference";
+import { createGarageReference, createGarageWallFinish } from "./garage-reference";
 import { DesignPanel } from "./design-panel";
 import {
   DESIGN_STORAGE_KEY,
@@ -1065,6 +1065,8 @@ function Scene({
     const kitchenLights = applyKitchenReference(root, spec);
     const office = createOfficeReference(spec);
     const garage = createGarageReference(spec, root);
+    const garageWallsFinish = createGarageWallFinish(spec);
+    floors[1].add(garageWallsFinish);
     garage.furniture.traverse((object) => {
       if (object instanceof THREE.Mesh)
         object.userData = { floor: 1, roomId: spec.garage.roomId, kind: "reference-decoration" };
@@ -1571,6 +1573,7 @@ function Scene({
         garage.furniture.visible =
           s.furniture && s.showOriginal && !s.design.rooms[spec.garage.roomId]?.furniture.length;
         garage.fixtures.visible = !isPlan && (isWalk || s.ceilings);
+        garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
         bedroomDetails.lights.visible = !isPlan && floor !== "1" && !split;
         for (const o of visibleMeshes) {
@@ -1611,7 +1614,9 @@ function Scene({
             mat.needsUpdate = true;
           }
           mat.clippingPlanes =
-            !isWalk && s.cut && ["wall", "window", "stair-wall", "electrical"].includes(k)
+            !isWalk &&
+            s.cut &&
+            ["wall", "garage-wall-finish", "window", "stair-wall", "electrical"].includes(k)
               ? o.userData.floor === 2 || (k === "stair-wall" && floor === "2")
                 ? upperPlanes
                 : lowerPlanes

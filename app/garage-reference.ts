@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { roomWallFaces } from "../lib/dimensions.mjs";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
 
@@ -236,4 +237,86 @@ export function createGarageReference(
     );
   furniture.add(slots);
   return { furniture, fixtures };
+}
+
+// Paint only the measured garage side of each wall. Some continuous sides
+// are built from both house and garage meshes with different default finishes.
+export function createGarageWallFinish(spec: Spec) {
+  const { floorOffset: bottom, ceilingHeight, roomId, connectionOpeningId } = spec.garage;
+  const positions: number[] = [];
+  const top = bottom + ceilingHeight;
+  const inset = 0.0015;
+  type Vertex = [number, number, number];
+  const quad = (a: Vertex, b: Vertex, c: Vertex, d: Vertex) => {
+    positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+  };
+  for (const face of roomWallFaces(spec).filter((face) => face.roomId === roomId)) {
+    const ux = (face.b[0] - face.a[0]) / face.length;
+    const uz = (face.b[1] - face.a[1]) / face.length;
+    const [nx, nz] = face.normal;
+    const point = (s: number, y: number, depth = inset): Vertex => [
+      face.a[0] + ux * s + nx * depth,
+      y,
+      face.a[1] + uz * s + nz * depth,
+    ];
+    const panel = (a: number, b: number, y0: number, y1: number) => {
+      if (b - a < 0.0001 || y1 - y0 < 0.0001) return;
+      quad(point(a, y0), point(b, y0), point(b, y1), point(a, y1));
+    };
+    let end = 0;
+    for (const o of [...face.openings].sort((a, b) => a.start - b.start)) {
+      panel(end, o.start, bottom, top);
+      const later = o.start + o.width,
+        sill = bottom + o.sill,
+        lintel = sill + o.height;
+      panel(o.start, later, bottom, sill);
+      panel(o.start, later, lintel, top);
+      if (o.id === connectionOpeningId) {
+        // The two jambs and underside of the actual lintel face the garage.
+        // Paint only the garage half of their existing depth.
+        const depth = -face.t / 2;
+        const left = o.start + inset,
+          right = later - inset,
+          ceiling = lintel - inset;
+        quad(
+          point(left, sill),
+          point(left, ceiling),
+          point(left, ceiling, depth),
+          point(left, sill, depth),
+        );
+        quad(
+          point(right, sill, depth),
+          point(right, ceiling, depth),
+          point(right, ceiling),
+          point(right, sill),
+        );
+        quad(
+          point(left, ceiling, depth),
+          point(right, ceiling, depth),
+          point(right, ceiling),
+          point(left, ceiling),
+        );
+      }
+      end = later;
+    }
+    panel(end, face.length, bottom, top);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xeeeeeb,
+    roughness: 0.94,
+    side: THREE.DoubleSide,
+    transparent: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+  const finish = new THREE.Mesh(geo, mat);
+  finish.name = "Opaque garage wall finish";
+  finish.userData = { floor: 1, roomId, kind: "garage-wall-finish" };
+  finish.receiveShadow = true;
+  finish.raycast = () => {};
+  return finish;
 }
