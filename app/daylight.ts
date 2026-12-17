@@ -37,7 +37,7 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
-/** Window daylight points into the house from negative X, positive Z in plan coordinates. */
+/** A fixed daylight study, not a geographic/time-of-day simulation. */
 export function createDaylight(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
@@ -56,14 +56,16 @@ export function createDaylight(
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMappingExposure = 1.02;
 
-  const direction = new THREE.Vector3(-0.63, 0.67, 0.46).normalize();
+  // An oblique sun reaches the low-Z and west-facing windows; the opposite rooms
+  // retain cool skylight instead of receiving equally bright direct light.
+  const direction = new THREE.Vector3(-0.49, 0.62, -0.61).normalize();
   const skyGeometry = new THREE.SphereGeometry(1, 32, 16);
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: direction },
-      uZenith: { value: new THREE.Color(0x3989cf) },
-      uHorizon: { value: new THREE.Color(0xd8edf8) },
-      uGround: { value: new THREE.Color(0x8e9b86) },
+      uZenith: { value: new THREE.Color(0x427fc0) },
+      uHorizon: { value: new THREE.Color(0xd3e5ef) },
+      uGround: { value: new THREE.Color(0x8d9688) },
     },
     vertexShader,
     fragmentShader,
@@ -76,7 +78,7 @@ export function createDaylight(
   sky.frustumCulled = false;
   sky.renderOrder = -10000;
 
-  const sun = new THREE.DirectionalLight(0xffedcf, 2.8);
+  const sun = new THREE.DirectionalLight(0xfff0db, 3.05);
   sun.name = "Daylight sun";
   sun.castShadow = true;
   const target = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
@@ -85,9 +87,11 @@ export function createDaylight(
   sun.target.position.copy(target);
   const resolution = quality === "high" ? 2048 : quality === "low" ? 1024 : 1536;
   sun.shadow.mapSize.set(resolution, resolution);
-  sun.shadow.radius = resolution / 786;
+  // Keep the penumbra width roughly constant between map sizes. One baked
+  // directional shadow atlas; no additional shadow maps or per-frame updates.
+  sun.shadow.radius = resolution / 660;
   sun.shadow.bias = -0.00015;
-  sun.shadow.normalBias = 0.023;
+  sun.shadow.normalBias = 0.019;
 
   // Fit the shadow atlas to the house, not the distant landscape. Include the
   // viewer's exploded upper story and keep a small apron for exterior shadows.
@@ -114,9 +118,11 @@ export function createDaylight(
   camera.far = Math.max(camera.near + 1, -shadowBounds.min.z);
   camera.updateProjectionMatrix();
 
-  const skyFill = new THREE.HemisphereLight(0xcfe8ff, 0xb9a68b, 1.07);
+  // Distinguish cool diffuse skylight from the weaker, warmer ground bounce,
+  // leaving room for local window bounce and ambient occlusion in the interiors.
+  const skyFill = new THREE.HemisphereLight(0xd8eaff, 0xa39a85, 0.84);
   skyFill.name = "Sky and ground bounce";
-  const ambient = new THREE.AmbientLight(0xfff4e7, 0.16);
+  const ambient = new THREE.AmbientLight(0xfff6eb, 0.095);
   ambient.name = "Diffuse interior bounce";
   scene.add(sky, sun, sun.target, skyFill, ambient);
   return {

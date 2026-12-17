@@ -47,10 +47,51 @@ function texture(kind: "oak" | "cloth") {
   return map;
 }
 
+/** Repeatable interlaced yarn: a tight linen relief or a larger braided knit. */
+function wovenFabric(knitted: boolean) {
+  const size = 192;
+  const relief = new Uint8Array(size * size * 4);
+  const yarn = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const px = x / size;
+      const py = y / size;
+      const tau = 2 * Math.PI;
+      const pilosity = Math.sin((x + 5.13) * 112.3 + (y + 3.64) * 56.9) * 97987.7;
+      const fleck = pilosity - Math.floor(pilosity) - 0.5;
+      const warp = tau * (px * (knitted ? 13 : 29));
+      const weft = tau * (py * (knitted ? 18 : 37));
+      const crossing = Math.cos(warp * 2 + 0.67 * Math.cos(weft)) * Math.cos(weft * 0.5);
+      const braid = Math.cos(2 * warp + Math.sin(weft * 0.5) * 1.65) * 0.63 + 0.22 * Math.cos(weft);
+      const pattern = knitted
+        ? braid
+        : 0.38 * crossing + 0.28 * Math.cos(warp) + 0.22 * Math.cos(weft);
+      const p = (y * size + x) * 4;
+      const bump = 142 + 74 * pattern + fleck * 24;
+      const tone = 233 + (knitted ? 28 : 12) * pattern + fleck * 12;
+      relief.set([bump, bump, bump, 255], p);
+      yarn.set([tone, tone, tone, 255], p);
+    }
+  }
+  const mapOf = (data: Uint8Array, srgb: boolean) => {
+    const map = new THREE.DataTexture(data, size, size);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.generateMipmaps = true;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.repeat.set(knitted ? 1 : 2, knitted ? 1 : 2);
+    if (srgb) map.colorSpace = THREE.SRGBColorSpace;
+    map.needsUpdate = true;
+    return map;
+  };
+  return { map: mapOf(yarn, true), bumpMap: mapOf(relief, false) };
+}
+
 export function createBedroomFurniture(spec: Spec): THREE.Group {
   const root = new THREE.Group();
   root.name = "Styled bedroom furniture";
-  const cloth = texture("cloth");
+  const linen = wovenFabric(false);
+  const knit = wovenFabric(true);
   const grain = texture("oak");
   // A small local contact term keeps low upholstered edges grounded even where
   // the room is lit by broad non-shadowed bounce. No lights or floor geometry move.
@@ -75,14 +116,22 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-  const fabric = (color: number, bumpScale = 0.004) =>
-    new THREE.MeshStandardMaterial({ color, roughness: 0.96, bumpMap: cloth, bumpScale });
+  const fabric = (color: number, bumpScale = 0.004, knitted = false) =>
+    new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: 0.93,
+      ...(knitted ? knit : linen),
+      bumpScale,
+      sheen: knitted ? 0.48 : 0.33,
+      sheenRoughness: 0.97,
+      sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.32),
+    });
   const upholstery = fabric(0xcebba8);
   const upholsteryStitch = fabric(0xbdab96, 0.002);
   const duvet = fabric(0xf2eee6, 0.004);
   const pillow = fabric(0xece7df, 0.0025);
-  const olive = fabric(0x6e7454, 0.008);
-  const sage = fabric(0x95977b, 0.006);
+  const olive = fabric(0x72795e, 0.014, true);
+  const sage = fabric(0x999e84, 0.01, true);
   const oak = new THREE.MeshStandardMaterial({ color: 0xd7b88c, map: grain, roughness: 0.67 });
   const neutral = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.69 });
   const pages = new THREE.MeshStandardMaterial({ color: 0xeee4d1, roughness: 0.96 });
@@ -107,7 +156,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
   root.addEventListener("removed", () => {
     for (const mat of allMaterials) mat.dispose();
     grain.dispose();
-    cloth.dispose();
+    for (const map of [linen.map, linen.bumpMap, knit.map, knit.bumpMap]) map.dispose();
     contactMap.dispose();
   });
 
@@ -162,35 +211,99 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     folds: number,
     phase = 0,
   ) {
-    const geo = new RoundedBoxGeometry(w, h, d, 7, r);
+    const isDuvet = id === "Lofted ivory duvet";
+    const isThrow = id === "Olive throw";
+    const isPillow = id.endsWith("pillow") || id.endsWith("cushion");
+    // Uniform interior tessellation lets folds exist across the fabric, not only on its bevel.
+    const sx = isDuvet || isThrow ? 64 : 30;
+    const sz = isDuvet ? 56 : isThrow ? 38 : 28;
+    const geo = new THREE.BoxGeometry(w, h, d, sx, 7, sz);
     const p = geo.getAttribute("position");
+    const half = new THREE.Vector3(w / 2, h / 2, d / 2);
+    const epsilon = 0.00001;
+    const radius = Math.max(epsilon, Math.min(r, half.x, half.y, half.z) - epsilon);
+    const inner = half.clone().addScalar(-radius);
+    const vtx = new THREE.Vector3();
+    const core = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
-      const u = p.getX(i) / w + 0.5,
-        v = p.getZ(i) / d + 0.5;
-      const top = THREE.MathUtils.smoothstep(p.getY(i), -h * 0.25, h * 0.5);
-      const edges = Math.pow(Math.max(0, Math.sin(Math.PI * u) * Math.sin(Math.PI * v)), 0.55);
-      const crease =
-        Math.sin(7 * Math.PI * u + 2.8 * v + phase) +
-        0.53 * Math.sin(14 * Math.PI * u - 5.2 * v + phase) +
-        0.42 * Math.sin(11 * Math.PI * v + 3.9 * u);
-      const drift = Math.sin(5.5 * Math.PI * v + phase) * Math.sin(Math.PI * v);
-      const isDuvet = id === "Lofted ivory duvet";
-      const isThrow = id === "Olive throw";
-      const broad =
-        isDuvet || isThrow
-          ? 0.62 * Math.sin(4.4 * Math.PI * u + 2.45 * v + phase) +
-            0.3 * Math.cos(5.2 * Math.PI * v - 4.1 * u)
-          : 0;
-      const underThrow = isDuvet ? 1 - 0.82 * THREE.MathUtils.smoothstep(v, 0.55, 0.7) : 1;
-      const sag = isThrow ? 0.043 * Math.pow(Math.abs(2 * u - 1), 5) : 0;
-      p.setXYZ(
-        i,
-        p.getX(i) + drift * Math.min(folds, 0.008) * (2 * u - 1),
-        p.getY(i) + (crease + broad) * folds * edges * top * underThrow - sag,
-        p.getZ(i),
+      vtx.fromBufferAttribute(p, i);
+      core.set(
+        THREE.MathUtils.clamp(vtx.x, -inner.x, inner.x),
+        THREE.MathUtils.clamp(vtx.y, -inner.y, inner.y),
+        THREE.MathUtils.clamp(vtx.z, -inner.z, inner.z),
       );
+      vtx.sub(core).setLength(radius).add(core);
+      const u = vtx.x / w + 0.5;
+      const v = vtx.z / d + 0.5;
+      const centerU = u - 0.5;
+      const centerV = v - 0.5;
+      const top = THREE.MathUtils.smoothstep(vtx.y, -h * 0.25, h * 0.5);
+      const cloud = Math.pow(Math.max(0, Math.sin(Math.PI * u) * Math.sin(Math.PI * v)), 0.58);
+      let lift = 0;
+      if (isDuvet) {
+        const diagonal = u + 0.12 * Math.sin(5.1 * v) + 0.13 * v;
+        const ridge =
+          Math.sin(5.1 * Math.PI * diagonal) * 0.68 +
+          Math.sin(11.9 * Math.PI * diagonal - 4.7 * v) * 0.28;
+        const foot =
+          0.72 * Math.sin(10.5 * Math.PI * v + 3.1 * u) * Math.exp(-(((u - 0.18) / 0.28) ** 2));
+        const cover = 1 - 0.73 * THREE.MathUtils.smoothstep(v, 0.59, 0.81);
+        lift = (ridge + foot) * folds * cloud * top * cover;
+        lift -=
+          0.05 *
+          Math.pow(Math.abs(2 * centerU), 8) *
+          (0.65 + 0.35 * Math.sin(16 * v)) *
+          Math.sin(Math.PI * v);
+      } else if (isThrow) {
+        const asym = u + 0.11 * v + 0.035 * Math.sin(v * 8);
+        lift =
+          folds *
+          top *
+          (0.56 * Math.sin(7.7 * Math.PI * asym) + 0.27 * Math.cos(13.9 * Math.PI * asym + 3 * v)) *
+          (0.35 + 0.65 * Math.sin(Math.PI * v));
+        lift -= 0.087 * Math.pow(Math.abs(2 * centerU), 6) * (0.7 + 0.3 * Math.cos(v * 5.2));
+        // Let the thicker lower hem hang over the soft border, inside the bed footprint.
+        lift -= 0.025 * THREE.MathUtils.smoothstep(v, 0.77, 1);
+      } else if (isPillow) {
+        const squish =
+          0.4 + 0.69 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
+        vtx.y *= squish;
+        lift =
+          (0.57 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
+            0.37 * Math.sin(v * 24 - u * 18 + phase)) *
+          folds *
+          cloud *
+          top;
+        vtx.x *=
+          1 - 0.1 * Math.pow(Math.max(0, 1 - 4 * centerV ** 2), 3) * Math.abs(2 * centerU) ** 4;
+        vtx.z *=
+          1 - 0.1 * Math.pow(Math.max(0, 1 - 4 * centerU ** 2), 3) * Math.abs(2 * centerV) ** 4;
+      } else {
+        lift = Math.sin(7 * Math.PI * u + 3 * v + phase) * folds * top * cloud;
+      }
+      p.setXYZ(i, vtx.x, vtx.y + lift, vtx.z);
     }
     geo.computeVertexNormals();
+    // Share normals along the hard BoxGeometry UV islands without welding the UVs.
+    const normals = geo.getAttribute("normal");
+    const seams = new Map<string, { sum: THREE.Vector3; indices: number[] }>();
+    const normal = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      const key = [p.getX(i), p.getY(i), p.getZ(i)]
+        .map((value) => Math.round(value * 100000))
+        .join("/");
+      const item = seams.get(key);
+      if (item) {
+        item.indices.push(i);
+        item.sum.add(normal.fromBufferAttribute(normals, i));
+      } else
+        seams.set(key, { sum: new THREE.Vector3().fromBufferAttribute(normals, i), indices: [i] });
+    }
+    for (const { sum, indices } of seams.values()) {
+      if (indices.length === 1) continue;
+      sum.normalize();
+      for (const i of indices) normals.setXYZ(i, sum.x, sum.y, sum.z);
+    }
     return add(anchor, id, geo, mat, x, y, z);
   }
 
@@ -300,7 +413,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0,
       0.484,
       d * 0.137,
-      0.031,
+      0.054,
     );
     soft(
       a,
@@ -321,9 +434,9 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         a,
         "Ivory pillow",
         w * 0.414,
-        0.174,
-        d * 0.223,
-        0.085,
+        0.185,
+        d * 0.235,
+        0.072,
         pillow,
         x,
         0.61,
@@ -331,15 +444,16 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         0.014,
         x,
       );
-      linens.rotation.x = -0.16;
-      linens.rotation.y = x * 0.11;
+      linens.rotation.x = -0.32 + x * 0.07;
+      linens.rotation.y = x * 0.27;
+      linens.rotation.z = -x * 0.19;
       const accent = soft(
         a,
         "Olive cushion",
-        w * 0.252,
-        0.13,
-        d * 0.159,
-        0.06,
+        w * 0.245,
+        0.16,
+        d * 0.191,
+        0.064,
         x > 0 ? olive : sage,
         x * 0.83,
         0.65,
@@ -347,8 +461,9 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         0.011,
         x + 1,
       );
-      accent.rotation.x = -0.33;
-      accent.rotation.y = -x * 0.18;
+      accent.rotation.x = -0.61 + x * 0.12;
+      accent.rotation.y = -x * 0.26;
+      accent.rotation.z = x * 0.28;
     }
     soft(
       a,
@@ -361,7 +476,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0,
       0.616,
       d * 0.326,
-      0.026,
+      0.038,
       1.3,
     );
     soft(

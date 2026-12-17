@@ -2,12 +2,15 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createWalkthrough } from "./walkthrough";
 import { createInteriorScene } from "./interior-scene";
 import { createDaylight } from "./daylight";
+import { createAmbientOcclusion } from "./ambient-occlusion";
+import { configureHouseMaterial } from "./realistic-materials";
 import { createOutdoorGround } from "./outdoor";
 import { createBedroomFurniture } from "./bedroom-furniture";
 import { createBedroomSurfaces } from "./bedroom-surfaces";
@@ -59,6 +62,7 @@ import {
   Scissors,
   Footprints,
   Paintbrush,
+  Sun,
 } from "lucide-react";
 type Floor = "all" | "1" | "2";
 type View = "orbit" | "walk" | "plan" | "front" | "dimensions";
@@ -821,6 +825,7 @@ function WallElevation({
 function Scene({
   spec,
   design,
+  deepShadows,
   floor,
   view,
   split,
@@ -840,6 +845,7 @@ function Scene({
 }: {
   spec: typeof originalSpec;
   design: InteriorDesign;
+  deepShadows: boolean;
   floor: Floor;
   view: View;
   split: boolean;
@@ -861,6 +867,7 @@ function Scene({
     state = useRef<any>(null);
   const latest = useRef({
     design,
+    deepShadows,
     floor,
     view,
     split,
@@ -878,6 +885,7 @@ function Scene({
   });
   latest.current = {
     design,
+    deepShadows,
     floor,
     view,
     split,
@@ -917,6 +925,17 @@ function Scene({
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 150);
+    let shading: ReturnType<typeof createAmbientOcclusion>;
+    try {
+      shading = createAmbientOcclusion(renderer, scene, camera, fineInput);
+    } catch (error) {
+      console.warn("Ambient occlusion not available", error);
+      shading = null;
+    }
+    const draw = () => {
+      if (shading && latest.current.view !== "plan" && latest.current.deepShadows) shading.render();
+      else renderer.render(scene, camera);
+    };
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.09;
@@ -950,12 +969,45 @@ function Scene({
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     const rooms: THREE.Object3D[] = [];
+    const furnitureSpec = new Map(spec.furniture.items.map((f) => [f.id, f]));
     root.traverse((o: any) => {
       if (o.isMesh) {
         if (o.userData.kind === "room") rooms.push(o);
         // Glazing should admit sunlight; opaque frames still project shadows.
         if (o.userData.kind === "window" && o.name === o.userData.openingId) o.castShadow = false;
         o.material = o.material.clone();
+        if (o.userData.kind === "room") {
+          const id = String(o.userData.roomId);
+          // Display materials only. The measured JSON and GLB remain unchanged.
+          if (/GARAGE|BOILER/.test(id)) o.material.color.set(0xa6a5a0);
+          else if (/BATH|SHOWER/.test(id)) o.material.color.set(0xd2c7b9);
+          else o.material.color.set(0xc5ac91);
+        } else if (o.userData.kind === "wall") {
+          o.material.color.set(0xe4dbce);
+        } else if (o.userData.kind === "ceiling") {
+          o.material.color.set(0xe8dfd3);
+        } else if (o.userData.kind === "slab") {
+          o.material.color.set(0xb9b1a6);
+        }
+        const furnishing = furnitureSpec.get(o.userData.furnitureId);
+        const swatch = o.material.color?.getHex();
+        const isSoft =
+          furnishing &&
+          ["sofa", "bed", "chair", "crib", "stool"].includes(furnishing.kind) &&
+          (swatch === 0x80978d ||
+            swatch === 0xd8d5c9 ||
+            (furnishing.kind === "bed" && swatch === 0xf2eee4));
+        const isWood = furnishing && swatch === 0xb68c61;
+        if ((isSoft || isWood) && o.geometry instanceof THREE.BoxGeometry) {
+          const { width, height, depth } = o.geometry.parameters;
+          if (width > 0.034 && height > 0.024 && depth > 0.034) {
+            const previous = o.geometry;
+            const radius = Math.min(isSoft ? 0.047 : 0.006, Math.min(width, height, depth) * 0.27);
+            o.geometry = new RoundedBoxGeometry(width, height, depth, isSoft ? 3 : 1, radius);
+            previous.dispose();
+          }
+        }
+        configureHouseMaterial(o, undefined, isSoft ? "cloth" : isWood ? "joinery" : undefined);
         o.userData.baseColor = o.material.color?.clone();
       }
     });
@@ -965,6 +1017,62 @@ function Scene({
     const bedroomFurniture = createBedroomFurniture(spec);
     const bedroomDetails = createBedroomDetails(spec);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
+    // Window fill stands at a measured opening in the occupied room, not on the camera.
+    const interiorSky = new THREE.HemisphereLight(0xfff0de, 0xaaa18f, 0);
+    const windowBounce = new THREE.SpotLight(0xe5edff, 0, 6, Math.PI * 0.39, 0.92, 2);
+    scene.add(interiorSky, windowBounce, windowBounce.target);
+    const levelTwo = spec.parameters.groundHeight + spec.parameters.slabThickness;
+    const windowByRoom = new Map<
+      string,
+      { x: number; z: number; y: number; nx: number; nz: number; area: number }
+    >();
+    for (const wall of wallSet(spec)) {
+      const len = wallLength(wall);
+      if (len <= 0.0001) continue;
+      const ux = (wall.b[0] - wall.a[0]) / len,
+        uz = (wall.b[1] - wall.a[1]) / len;
+      for (const opening of wall.openings ?? []) {
+        if (opening.kind !== "window") continue;
+        const [x, z] = wallPoint(wall, opening.start + opening.width / 2);
+        for (const sign of [-1, 1]) {
+          const nx = -uz * sign,
+            nz = ux * sign,
+            inset = wall.t / 2 + 0.18;
+          const point: [number, number] = [x + nx * inset, z + nz * inset];
+          const room = spec.rooms.find(
+            (r) => r.floor === wall.floor && pointInPolygon(point, r.polygon),
+          );
+          if (!room) continue;
+          const area = opening.width * opening.height;
+          if ((windowByRoom.get(room.id)?.area ?? 0) >= area) continue;
+          windowByRoom.set(room.id, {
+            x: point[0],
+            z: point[1],
+            y: (room.floor === 2 ? levelTwo : 0) + opening.sill + opening.height * 0.68,
+            nx,
+            nz,
+            area,
+          });
+        }
+      }
+    }
+    let litRoom = "";
+    const updateInteriorLight = (id: string) => {
+      if (litRoom === id) return;
+      litRoom = id;
+      const anchor = windowByRoom.get(id);
+      interiorSky.intensity = !id ? 0 : id === BEDROOM ? 0.1 : 0.38;
+      windowBounce.intensity = anchor ? Math.min(7.5, 2 + anchor.area * 1.15) : 0;
+      if (anchor) {
+        windowBounce.position.set(anchor.x, anchor.y, anchor.z);
+        windowBounce.target.position.set(
+          anchor.x + anchor.nx * 2.35,
+          anchor.y - 0.8,
+          anchor.z + anchor.nz * 2.35,
+        );
+      }
+      needsDraw = true;
+    };
     let queuedBedroomShot: BedroomShot | undefined;
     let shownDesign: InteriorDesign | undefined;
     let walking = false;
@@ -1147,7 +1255,27 @@ function Scene({
       if (latest.current.view === "walk") {
         if (!walking) return;
         const isUpper = room.floor === 2;
-        if (room.id === "F2-STAIR" || !walk.place(room.label[0], room.label[1], isUpper ? 2 : 1))
+        if (room.id === "F2-STAIR") {
+          placeOnFloor("2");
+          return;
+        }
+        // Look across the room from an interior vantage point.
+        if (room.id !== BEDROOM && !room.id.endsWith("STAIR")) {
+          const [cx, cz] = room.label;
+          const corners = room.polygon
+            .map(([x, z]) => [cx + (x - cx) * 0.63, cz + (z - cz) * 0.63] as [number, number])
+            .filter((point) => pointInPolygon(point, room.polygon))
+            .sort(
+              ([ax, az], [bx, bz]) => Math.hypot(bx - cx, bz - cz) - Math.hypot(ax - cx, az - cz),
+            );
+          for (const [x, z] of corners) {
+            if (walk.place(x, z, isUpper ? 2 : 1)) {
+              walk.lookToward(cx, camera.position.y - 0.37, cz);
+              return;
+            }
+          }
+        }
+        if (!walk.place(room.label[0], room.label[1], isUpper ? 2 : 1))
           placeOnFloor(isUpper ? "2" : "1");
       } else frameBounds(boundsForRooms([room]));
     };
@@ -1165,7 +1293,7 @@ function Scene({
         queuedBedroomShot = shot;
       },
       screenshot: () => {
-        renderer.render(scene, camera);
+        draw();
         renderer.domElement.toBlob((b) => b && save(b, "house-view.png"), "image/png");
       },
       measure: () => {
@@ -1183,6 +1311,7 @@ function Scene({
         h = el.clientHeight;
       if (!w || !h) return;
       renderer.setSize(w, h);
+      shading?.resize(w, h);
       needsDraw = true;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -1246,21 +1375,25 @@ function Scene({
       if (isWalk) {
         walk.update();
         const pos = camera.position;
-        const isBedroom =
-          Math.abs(pos.y - floors[2].position.y - 1.57) < 0.55 &&
-          !!spec.rooms.find((r) => r.id === BEDROOM && pointInPolygon([pos.x, pos.z], r.polygon));
+        const eyeFloor = pos.y > levelTwo + 0.72 ? 2 : 1;
+        const currentRoom = spec.rooms.find(
+          (r) => r.floor === eyeFloor && pointInPolygon([pos.x, pos.z], r.polygon),
+        );
+        const isBedroom = currentRoom?.id === BEDROOM;
+        updateInteriorLight(currentRoom?.id ?? "");
         const framing = isBedroom && camera.aspect < 0.9 ? 86 : 62;
         if (camera.fov !== framing) {
           camera.fov = framing;
           camera.updateProjectionMatrix();
           needsDraw = true;
         }
-        const exposure = isBedroom ? 1.12 : 1.02;
+        const exposure = isBedroom ? 1.15 : currentRoom ? 1.11 : 1.02;
         if (renderer.toneMappingExposure !== exposure) {
           renderer.toneMappingExposure = exposure;
           needsDraw = true;
         }
       } else {
+        updateInteriorLight("");
         renderer.toneMappingExposure = 1.02;
         if (desiredPos && desiredTarget) {
           camera.position.lerp(desiredPos, 0.15);
@@ -1348,7 +1481,7 @@ function Scene({
       needsDraw = false;
       lastCameraPosition.copy(camera.position);
       lastCameraRotation.copy(camera.quaternion);
-      renderer.render(scene, camera);
+      draw();
       for (const { r, div } of labelNodes) {
         const visible = !isWalk && s.labels && (s.floor === "all" || String(r.floor) === s.floor);
         div.style.display = visible ? "block" : "none";
@@ -1374,6 +1507,7 @@ function Scene({
       interior.dispose();
       bedroomSurfaces.dispose();
       daylight.dispose();
+      shading?.dispose();
       const textures = new Set<THREE.Texture>();
       const resourceMaterials = new Set<THREE.Material>();
       const geometries = new Set<THREE.BufferGeometry>();
@@ -1442,6 +1576,7 @@ export default function Home() {
     }
   });
   const [designOpen, setDesignOpen] = useState(false);
+  const [deepShadows, setDeepShadows] = useState(true);
   const [showOriginal, setShowOriginal] = useState(true);
   const api = useRef<SceneAPI | null>(null);
   useEffect(() => {
@@ -1745,6 +1880,7 @@ export default function Home() {
             <Scene
               spec={spec}
               design={design}
+              deepShadows={deepShadows}
               floor={floor}
               view={view}
               split={split}
@@ -1844,6 +1980,17 @@ export default function Home() {
                   onClick={() => (measure ? api.current?.clearMeasure() : api.current?.measure())}
                 >
                   <Ruler size={20} />
+                </button>
+              )}
+              {view !== "plan" && (
+                <button
+                  title="Контактные тени"
+                  aria-label="Контактные тени"
+                  aria-pressed={deepShadows}
+                  className={deepShadows ? "active" : ""}
+                  onClick={() => setDeepShadows((v) => !v)}
+                >
+                  <Sun size={19} />
                 </button>
               )}
               <button title="Сохранить изображение" onClick={() => api.current?.screenshot()}>

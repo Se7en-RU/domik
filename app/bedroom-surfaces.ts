@@ -27,61 +27,132 @@ function texture(data: Uint8Array, size: number, color = false) {
   return result;
 }
 
+const mod = (value: number, period: number) => ((value % period) + period) % period;
+
+function noise(x: number, y: number, salt: number, period = 0) {
+  const xi = Math.floor(x),
+    yi = Math.floor(y);
+  const a = x - xi,
+    b = y - yi;
+  const u = a * a * (3 - 2 * a),
+    v = b * b * (3 - 2 * b);
+  const cell = (cx: number, cy: number) =>
+    hash((period ? mod(cx, period) : cx) + salt, (period ? mod(cy, period) : cy) + salt * 13);
+  const lo = THREE.MathUtils.lerp(cell(xi, yi), cell(xi + 1, yi), u);
+  const hi = THREE.MathUtils.lerp(cell(xi, yi + 1), cell(xi + 1, yi + 1), u);
+  return THREE.MathUtils.lerp(lo, hi, v);
+}
+
+// Central differences from a wrapped heightfield are tangent-space slopes,
+// so the grain turns with each herringbone board and the bevel responds to light.
+function normalTexture(height: Float32Array, size: number, gain: number) {
+  const pixels = new Uint8Array(size * size * 4);
+  const value = (x: number, y: number) => height[mod(x, size) + mod(y, size) * size];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (value(x - 1, y) - value(x + 1, y)) * gain;
+      const dy = (value(x, y - 1) - value(x, y + 1)) * gain;
+      const len = Math.hypot(dx, dy, 1);
+      const offset = (y * size + x) * 4;
+      pixels[offset] = 128 + (dx / len) * 127;
+      pixels[offset + 1] = 128 + (dy / len) * 127;
+      pixels[offset + 2] = 128 + (1 / len) * 127;
+      pixels[offset + 3] = 255;
+    }
+  }
+  return texture(pixels, size);
+}
+
 function oakTextures() {
-  const size = 512;
+  const size = 768;
   const color = new Uint8Array(size * size * 4);
-  const relief = new Uint8Array(color.length);
-  const modulo = (value: number, period: number) => ((value % period) + period) % period;
+  const rough = new Uint8Array(color.length);
+  const height = new Float32Array(size * size);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
-      const u = ((px + 0.5) * PERIOD) / size;
-      const v = ((py + 0.5) * PERIOD) / size;
+      const u = ((px + 0.5) * PERIOD) / size,
+        v = ((py + 0.5) * PERIOD) / size;
       const x = Math.floor(u),
         y = Math.floor(v);
       const n = (x + y) % 8;
       const horizontal = n < 4;
       const run = horizontal ? n + u - x : n - 4 + v - y;
       const width = horizontal ? v - y : u - x;
-      const i = modulo(horizontal ? x - n : x, PERIOD);
-      const j = modulo(horizontal ? y : y - (n - 4), PERIOD);
+      const i = mod(horizontal ? x - n : x, PERIOD);
+      const j = mod(horizontal ? y : y - (n - 4), PERIOD);
+      const salt = 39 + i * 19 + j * 57;
       const seed = hash(i, j);
+      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 21;
+      const warm = (hash(i + 73, j - 13) - 0.5) * 18;
       const seam = Math.min(run, 4 - run, width, 1 - width);
-      const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.009, 0.038);
-      const vary = (seed - 0.5) * 23;
-      const twist =
-        Math.sin(run * 1.75 + seed * 12) * 0.18 + Math.sin(run * 4.1 + width * 2) * 0.05;
-      const along = width * 8 + twist + seed * 17;
-      const annual = Math.sin(along * Math.PI * 2);
-      const fibres = Math.sin(along * 24 + Math.sin(run * 6 + seed * 4) * 0.45);
-      const pores = (hash(px, py) - 0.5) * 3.8;
-      const grain = 3.8 * annual + 1.2 * fibres + pores;
-      const poreRidge = 121 + 7 * annual + 3 * fibres + pores - 29 * joint;
-      const offset = (py * size + px) * 4;
+      const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.004, 0.025);
+      const bevel = 1 - THREE.MathUtils.smoothstep(seam, 0.011, 0.051);
+      const kink = (noise(run * 0.78, width * 2.8, salt) - 0.5) * 0.15;
+      const knotX = 0.38 + hash(i, j + 141) * 3.2;
+      const knotY = 0.18 + hash(i + 111, j) * 0.64;
+      const dist = Math.hypot((run - knotX) * 2.2, (width - knotY) * 8.6);
+      const knotAmount = seed > 0.68 ? Math.exp(-dist * 1.15) : 0;
+      const rings = Math.sin(dist * 16 + seed * 8) * knotAmount;
+      const annual = noise(run * 0.64, (width + kink + rings * 0.04) * 21, salt + 19);
+      const vessels = noise(run * 4.8, (width + kink * 0.75) * 56, salt + 27);
+      const fibre = noise(run * 1.3, (width + kink) * 84, salt + 3);
+      const rayFleck = Math.max(0, noise(run * 16, width * 29, salt + 11) - 0.74) * 17;
+      const pore = Math.max(0, 0.28 - vessels);
+      const grain =
+        (annual - 0.5) * 16 +
+        (fibre - 0.5) * 11 -
+        pore * 21 +
+        rayFleck -
+        14 * knotAmount +
+        4 * rings;
+      const k = py * size + px,
+        offset = k * 4;
+      const joinDark = 18 * joint + 5 * bevel;
       color.set(
         [
-          181 + vary + grain - 31 * joint,
-          145 + vary * 0.9 + grain - 27 * joint,
-          105 + vary * 0.67 + grain * 0.8 - 21 * joint,
+          178 + boardColor + warm * 0.35 + grain - joinDark,
+          147 + boardColor * 0.8 + grain - joinDark,
+          112 + boardColor * 0.67 - warm * 0.73 + grain * 0.8 - joinDark * 0.82,
           255,
         ],
         offset,
       );
-      relief.set([poreRidge, poreRidge, poreRidge, 255], offset);
+      const roughness = Math.round(187 + 26 * seed + 15 * (annual - 0.5) + 32 * joint);
+      rough.set([roughness, roughness, roughness, 255], offset);
+      height[k] =
+        (annual - 0.5) * 0.047 +
+        (fibre - 0.5) * 0.029 -
+        pore * 0.115 -
+        bevel * 0.134 -
+        joint * 0.064;
     }
   }
-  return { map: texture(color, size, true), bumpMap: texture(relief, size) };
+  return {
+    map: texture(color, size, true),
+    roughnessMap: texture(rough, size),
+    normalMap: normalTexture(height, size, 4.2),
+  };
 }
 
-function plasterTexture() {
-  const size = 128;
-  const data = new Uint8Array(size * size * 4);
+function limewashTextures() {
+  const size = 256;
+  const cloud = new Uint8Array(size * size * 4);
+  const height = new Float32Array(size * size);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const base = 125 + 34 * (hash(i, j) - 0.5) + 10 * (hash(i >> 2, j >> 2) - 0.5);
-      data.set([base, base, base, 255], (i + j * size) * 4);
+      const u = i / size,
+        v = j / size;
+      const broad = noise(u * 5, v * 5, 13, 5);
+      const brush = noise(u * 14 + (broad - 0.5) * 0.66, v * 14, 63, 14);
+      const speckle = noise(u * 66, v * 66, 26, 66);
+      const grit = hash(i, j);
+      const k = i + j * size;
+      const tone = 223 + (broad - 0.5) * 34 + (brush - 0.5) * 22 + (speckle - 0.5) * 9;
+      cloud.set([tone + 3, tone + 1, tone - 3, 255], k * 4);
+      height[k] = (brush - 0.5) * 0.041 + (speckle - 0.5) * 0.053 + (grit - 0.5) * 0.016;
     }
   }
-  return texture(data, size);
+  return { map: texture(cloud, size, true), normalMap: normalTexture(height, size, 3.5) };
 }
 
 function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: boolean) {
@@ -106,7 +177,7 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
   const accentX = Math.max(...room.polygon.map(([x]) => x));
   const overlays: THREE.Group[] = [];
   const mats = new Map<Finish, THREE.MeshStandardMaterial>();
-  let plaster: THREE.DataTexture | undefined;
+  let plaster: ReturnType<typeof limewashTextures> | undefined;
   const owned = new Set<THREE.Texture>();
   const sources: THREE.Mesh[] = [];
   const upward = new THREE.Vector3(0, 1, 0);
@@ -130,26 +201,25 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
     if (source) return source;
     if (finish === "oak") {
       const maps = oakTextures();
-      owned.add(maps.map);
-      owned.add(maps.bumpMap);
+      for (const map of Object.values(maps)) owned.add(map);
       source = new THREE.MeshStandardMaterial({
         ...maps,
         color: 0xffffff,
         metalness: 0,
-        roughness: 0.74,
-        bumpScale: 0.012,
+        roughness: 0.94,
+        normalScale: new THREE.Vector2(0.58, 0.58),
         side: THREE.DoubleSide,
       });
     } else {
       if (!plaster) {
-        plaster = plasterTexture();
-        owned.add(plaster);
+        plaster = limewashTextures();
+        for (const map of Object.values(plaster)) owned.add(map);
       }
       source = new THREE.MeshStandardMaterial({
-        color: finish === "olive" ? 0x777d5d : finish === "ceiling" ? 0xf3efe4 : 0xe9dfce,
-        roughness: 0.97,
-        bumpMap: plaster,
-        bumpScale: finish === "ceiling" ? 0.003 : 0.009,
+        ...plaster,
+        color: finish === "olive" ? 0x758264 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
+        roughness: 0.98,
+        normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.16 : 0.55),
         side: THREE.DoubleSide,
       });
     }
@@ -250,9 +320,9 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
           const tile = BOARD * PERIOD;
           attrs.uvs.push(((p.x + p.z) * ROTATION) / tile, ((p.z - p.x) * ROTATION) / tile);
         } else if (kind === "wall") {
-          attrs.uvs.push((p.x * normal.z - p.z * normal.x) / 0.7, p.y / 0.7);
+          attrs.uvs.push((p.x * normal.z - p.z * normal.x) / 1.88, p.y / 1.88);
         } else {
-          attrs.uvs.push(p.x / 0.7, p.z / 0.7);
+          attrs.uvs.push(p.x / 1.88, p.z / 1.88);
         }
       }
     }
