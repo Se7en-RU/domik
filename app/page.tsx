@@ -986,10 +986,44 @@ function Scene({
           o.material.color.set(0xe4dbce);
         } else if (o.userData.kind === "ceiling") {
           o.material.color.set(0xe8dfd3);
+          if (o.userData.floor === 1 && o.userData.roomId !== spec.garage.roomId) {
+            // The finish and structural slab share the underside at groundHeight.
+            // Bias only the viewport depth buffer; never shift room dimensions.
+            o.material.polygonOffset = true;
+            o.material.polygonOffsetFactor = -2;
+            o.material.polygonOffsetUnits = -4;
+            o.userData.slabBackedCeiling = true;
+          }
         } else if (o.userData.kind === "slab") {
           o.material.color.set(0xb9b1a6);
         }
         const furnishing = furnitureSpec.get(o.userData.furnitureId);
+        // The separate countertop starts at h−0.03. End the cabinet case at
+        // that joint instead of drawing two coincident side faces for 10 mm.
+        // This is only a viewport correction; the outer extents are unchanged.
+        let joinedCarcass = false;
+        if (
+          furnishing &&
+          ["kitchen", "cabinet", "wardrobe", "vanity"].includes(furnishing.kind) &&
+          o.geometry instanceof THREE.BoxGeometry
+        ) {
+          const [w, h, d] = furnishing.size;
+          const { width, height, depth } = o.geometry.parameters;
+          if (
+            h > 0.05 &&
+            Math.abs(width - w) < 1e-6 &&
+            Math.abs(depth - d) < 1e-6 &&
+            Math.abs(height - (h - 0.04)) < 1e-6 &&
+            Math.abs(o.position.y - h / 2) < 1e-6 &&
+            Math.abs(o.position.x) < 1e-6 &&
+            Math.abs(o.position.z) < 1e-6
+          ) {
+            o.geometry.dispose();
+            o.geometry = new THREE.BoxGeometry(w, h - 0.05, d);
+            o.position.y -= 0.005;
+            joinedCarcass = true;
+          }
+        }
         const swatch = o.material.color?.getHex();
         const isSoft =
           furnishing &&
@@ -998,7 +1032,7 @@ function Scene({
             swatch === 0xd8d5c9 ||
             (furnishing.kind === "bed" && swatch === 0xf2eee4));
         const isWood = furnishing && swatch === 0xb68c61;
-        if ((isSoft || isWood) && o.geometry instanceof THREE.BoxGeometry) {
+        if (!joinedCarcass && (isSoft || isWood) && o.geometry instanceof THREE.BoxGeometry) {
           const { width, height, depth } = o.geometry.parameters;
           if (width > 0.034 && height > 0.024 && depth > 0.034) {
             const previous = o.geometry;
@@ -1456,7 +1490,7 @@ function Scene({
               : noPlanes;
           mat.clipShadows = mat.clippingPlanes.length > 0;
           if (k === "ceiling") {
-            o.castShadow = isWalk && !o.userData.bedroomFinish;
+            o.castShadow = isWalk && !o.userData.bedroomFinish && !o.userData.slabBackedCeiling;
             mat.transparent = !isWalk;
             mat.opacity = isWalk ? 1 : 0.4;
             mat.depthWrite = isWalk;
