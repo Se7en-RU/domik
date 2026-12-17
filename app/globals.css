@@ -1872,3 +1872,45 @@ p {
     font-weight: 650;
   }
 }
+
+.bedroom-shots {
+  position: absolute;
+  top: 76px;
+  left: 25px;
+  display: flex;
+  gap: 5px;
+  padding: 3px;
+  border: 1px solid #d5dacd;
+  border-radius: 9px;
+  background: #f9fcf4ef;
+  box-shadow: 0 3px 14px #2b3c2020;
+  color: #3b5034;
+}
+
+.bedroom-shots button {
+  display: inline-flex;
+  min-height: 34px;
+  padding: 6px 9px;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bedroom-shots button:hover,
+.bedroom-shots button:focus-visible {
+  background: #e6ecdb;
+}
+
+@media (max-width: 760px) {
+  .bedroom-shots {
+    left: 12px;
+    top: 68px;
+  }
+
+  .bedroom-shots button {
+    min-height: 38px;
+    padding-inline: 8px;
+  }
+}

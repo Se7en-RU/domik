@@ -229,6 +229,14 @@ export function createWalkthrough({ camera, canvas, root }: Options) {
       }
     },
     place,
+    lookToward(x: number, y: number, z: number) {
+      const dx = x - camera.position.x;
+      const dz = z - camera.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.001) return;
+      yaw = Math.atan2(-dx, -dz);
+      pitch = THREE.MathUtils.clamp(Math.atan2(y - camera.position.y, d), -1.42, 1.42);
+    },
     setMove(forward: number, strafe: number) {
       moveForward = THREE.MathUtils.clamp(forward, -1, 1);
       moveSide = THREE.MathUtils.clamp(strafe, -1, 1);

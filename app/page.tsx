@@ -9,6 +9,9 @@ import { createWalkthrough } from "./walkthrough";
 import { createInteriorScene } from "./interior-scene";
 import { createDaylight } from "./daylight";
 import { createOutdoorGround } from "./outdoor";
+import { createBedroomFurniture } from "./bedroom-furniture";
+import { createBedroomSurfaces } from "./bedroom-surfaces";
+import { createBedroomDetails } from "./bedroom-details";
 import { DesignPanel } from "./design-panel";
 import {
   DESIGN_STORAGE_KEY,
@@ -59,10 +62,13 @@ import {
 } from "lucide-react";
 type Floor = "all" | "1" | "2";
 type View = "orbit" | "walk" | "plan" | "front" | "dimensions";
+type BedroomShot = "bed" | "tv";
+const BEDROOM = "F2-BED";
 type SceneAPI = {
   home: () => void;
   focus: (id: string) => void;
   floor: (floor: Floor) => void;
+  bedroomShot: (shot: BedroomShot) => void;
   screenshot: () => void;
   measure: () => void;
   clearMeasure: () => void;
@@ -955,6 +961,11 @@ function Scene({
     });
     const walk = createWalkthrough({ camera, canvas: renderer.domElement, root });
     const interior = createInteriorScene(root, floors, spec);
+    const bedroomSurfaces = createBedroomSurfaces(root, spec);
+    const bedroomFurniture = createBedroomFurniture(spec);
+    const bedroomDetails = createBedroomDetails(spec);
+    floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
+    let queuedBedroomShot: BedroomShot | undefined;
     let shownDesign: InteriorDesign | undefined;
     let walking = false;
     let visibleMeshes: THREE.Mesh[] = [];
@@ -1109,6 +1120,17 @@ function Scene({
       const room = spec.rooms.find((r) => r.id === (level === "2" ? "F2-HALL" : "F1-HALL"));
       if (room) walk.place(room.label[0], room.label[1], room.floor === 2 ? 2 : 1);
     };
+    const bedroomShot = (shot: BedroomShot) => {
+      const room = spec.rooms.find((r) => r.id === BEDROOM);
+      if (!room) return;
+      // Use locations inside the measured bedroom; do not rebuild geometry from the references.
+      const [x, z] = shot === "bed" ? [5.66, 2.05] : [8.44, 3.64];
+      const y = floors[2].position.y;
+      if (walk.place(x, z, 2)) {
+        if (shot === "bed") walk.lookToward(8.35, y + 1.19, 2.03);
+        else walk.lookToward(5.43, y + 1.37, 1.93);
+      }
+    };
     const home = () => {
       if (latest.current.view === "walk") {
         if (walking) placeOnFloor(latest.current.floor);
@@ -1138,6 +1160,9 @@ function Scene({
       focus,
       floor: (level: Floor) => {
         if (walking) placeOnFloor(level);
+      },
+      bedroomShot: (shot: BedroomShot) => {
+        queuedBedroomShot = shot;
       },
       screenshot: () => {
         renderer.render(scene, camera);
@@ -1186,6 +1211,8 @@ function Scene({
         spec.parameters.groundHeight + spec.parameters.slabThickness + (split ? 4.8 : 0);
       if (shownDesign !== s.design) {
         interior.apply(s.design);
+        const overrides = s.design.rooms[BEDROOM];
+        bedroomSurfaces.apply(!overrides?.walls && !overrides?.floor && !overrides?.ceiling);
         shownDesign = s.design;
         visibleMeshes = [];
         root.traverse((o) => {
@@ -1205,6 +1232,10 @@ function Scene({
         if (isWalk) focus(initialRoom);
         else home();
       }
+      if (queuedBedroomShot && isWalk) {
+        bedroomShot(queuedBedroomShot);
+        queuedBedroomShot = undefined;
+      }
       const isPlan = s.view === "plan";
       grid.visible = isPlan;
       lawn.visible = !isPlan;
@@ -1214,7 +1245,23 @@ function Scene({
       upperCut.constant = floors[2].position.y + 1.15;
       if (isWalk) {
         walk.update();
+        const pos = camera.position;
+        const isBedroom =
+          Math.abs(pos.y - floors[2].position.y - 1.57) < 0.55 &&
+          !!spec.rooms.find((r) => r.id === BEDROOM && pointInPolygon([pos.x, pos.z], r.polygon));
+        const framing = isBedroom && camera.aspect < 0.9 ? 86 : 62;
+        if (camera.fov !== framing) {
+          camera.fov = framing;
+          camera.updateProjectionMatrix();
+          needsDraw = true;
+        }
+        const exposure = isBedroom ? 1.12 : 1.02;
+        if (renderer.toneMappingExposure !== exposure) {
+          renderer.toneMappingExposure = exposure;
+          needsDraw = true;
+        }
       } else {
+        renderer.toneMappingExposure = 1.02;
         if (desiredPos && desiredTarget) {
           camera.position.lerp(desiredPos, 0.15);
           controls.target.lerp(desiredTarget, 0.15);
@@ -1230,8 +1277,14 @@ function Scene({
         lastVisibility = s;
         daylight.invalidateShadows();
         needsDraw = true;
+        const customBedroomFurniture = !!s.design.rooms[BEDROOM]?.furniture.length;
+        bedroomFurniture.visible = !customBedroomFurniture;
+        bedroomDetails.group.visible = !isPlan;
+        bedroomDetails.lights.visible = !isPlan && floor !== "1" && !split;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
+          const bedroom = o.userData.roomId === BEDROOM;
+          const obsolete = bedroom && !o.userData.styledBedroom && !o.userData.designFurniture;
           const onFloor =
             floor === "all" ||
             String(o.userData.floor) === floor ||
@@ -1241,16 +1294,20 @@ function Scene({
           o.visible =
             onFloor &&
             (k === "furniture"
-              ? s.furniture && (s.showOriginal || o.userData.designFurniture === true)
-              : k === "equipment"
-                ? s.equipment
-                : k === "electrical"
-                  ? !isWalk && s.electrical
-                  : k === "ceiling"
-                    ? isWalk || s.ceilings
-                    : k === "window"
-                      ? s.windows
-                      : true);
+              ? s.furniture && !obsolete && (s.showOriginal || o.userData.designFurniture === true)
+              : k === "bedroom-ceiling-fixture"
+                ? isWalk || s.ceilings
+                : k === "bedroom-decoration"
+                  ? s.furniture && s.showOriginal
+                  : k === "equipment"
+                    ? s.equipment
+                    : k === "electrical"
+                      ? !isWalk && s.electrical
+                      : k === "ceiling"
+                        ? isWalk || s.ceilings
+                        : k === "window"
+                          ? s.windows
+                          : true);
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
           // Atmospheric haze softens the distant lawn, not the house during a tall mobile orbit.
@@ -1266,7 +1323,7 @@ function Scene({
               : noPlanes;
           mat.clipShadows = mat.clippingPlanes.length > 0;
           if (k === "ceiling") {
-            o.castShadow = isWalk;
+            o.castShadow = isWalk && !o.userData.bedroomFinish;
             mat.transparent = !isWalk;
             mat.opacity = isWalk ? 1 : 0.4;
             mat.depthWrite = isWalk;
@@ -1315,24 +1372,26 @@ function Scene({
       controls.dispose();
       walk.dispose();
       interior.dispose();
+      bedroomSurfaces.dispose();
       daylight.dispose();
-      const outdoorTextures = new Set<THREE.Texture>();
-      lawn.traverse((object) => {
-        if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) {
-          if (object.material.map) outdoorTextures.add(object.material.map);
-          if (object.material.bumpMap) outdoorTextures.add(object.material.bumpMap);
-          if (object.material.normalMap) outdoorTextures.add(object.material.normalMap);
-          if (object.material.roughnessMap) outdoorTextures.add(object.material.roughnessMap);
+      const textures = new Set<THREE.Texture>();
+      const resourceMaterials = new Set<THREE.Material>();
+      const geometries = new Set<THREE.BufferGeometry>();
+      scene.traverse((object: any) => {
+        if (object.geometry) geometries.add(object.geometry);
+        if (object.material) {
+          const list = Array.isArray(object.material) ? object.material : [object.material];
+          for (const material of list) {
+            resourceMaterials.add(material);
+            for (const value of Object.values(material)) {
+              if (value instanceof THREE.Texture) textures.add(value);
+            }
+          }
         }
       });
-      outdoorTextures.forEach((texture) => texture.dispose());
-      scene.traverse((o: any) => {
-        o.geometry?.dispose();
-        if (o.material)
-          Array.isArray(o.material)
-            ? o.material.forEach((m: any) => m.dispose())
-            : o.material.dispose();
-      });
+      geometries.forEach((g) => g.dispose());
+      resourceMaterials.forEach((m) => m.dispose());
+      textures.forEach((t) => t.dispose());
       for (const material of Object.values(materials)) (material as THREE.Material).dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -1508,6 +1567,16 @@ export default function Home() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  const showBedroomShot = (shot: BedroomShot) => {
+    setFloor("2");
+    setSelected(BEDROOM);
+    setSide(false);
+    setDesignOpen(false);
+    setFurniture(true);
+    setShowOriginal(true);
+    setView("walk");
+    api.current?.bedroomShot(shot);
+  };
   const toggle = (
     value: boolean,
     fn: (v: boolean) => void,
@@ -1745,6 +1814,24 @@ export default function Home() {
               <span className="scale-tag">Метры · {furniture ? "с мебелью" : "без мебели"}</span>
             )}
           </div>
+          {view !== "dimensions" && view !== "plan" && !designOpen && (
+            <div className="bedroom-shots" aria-label="Детальные виды спальни">
+              {view !== "walk" || selected !== BEDROOM ? (
+                <button type="button" onClick={() => showBedroomShot("bed")}>
+                  <Camera size={15} /> Детальная спальня
+                </button>
+              ) : (
+                <>
+                  <button type="button" onClick={() => showBedroomShot("bed")}>
+                    Вид на кровать
+                  </button>
+                  <button type="button" onClick={() => showBedroomShot("tv")}>
+                    Вид на ТВ
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           {view !== "dimensions" && (
             <div className="viewport-tools">
               <button title="Весь этаж в кадре · R" onClick={() => api.current?.home()}>
@@ -1764,7 +1851,7 @@ export default function Home() {
               </button>
             </div>
           )}
-          {view !== "dimensions" && view !== "walk" && floor === "2" && !ceilings && (
+          {view === "plan" && floor === "2" && !ceilings && (
             <button
               className="ceiling-hint"
               onClick={() => {

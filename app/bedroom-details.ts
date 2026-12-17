@@ -1,0 +1,393 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type originalSpec from "../lib/house.json";
+import { upperHeightAt } from "../lib/model.mjs";
+
+type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
+const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as const;
+
+export function createBedroomDetails(spec: typeof originalSpec): {
+  group: THREE.Group;
+  lights: THREE.Group;
+} {
+  const group = new THREE.Group();
+  group.name = "F2-BED · отделка и свет";
+  const lights = new THREE.Group();
+  lights.name = "F2-BED · светильники без карт теней";
+  const bedroom = spec.rooms.find((room) => room.id === "F2-BED");
+  const west = spec.walls.find((wall) => wall.id === "F2-W09");
+  const east = spec.walls.find((wall) => wall.id === "F2-W03");
+  const north = spec.walls.find((wall) => wall.id === "F2-W01");
+  const door = west?.openings?.find((opening) => opening.id === "F2-D02");
+  const window = north?.openings?.find((opening) => opening.id === "F2-WIN03");
+  if (!bedroom || !west || !east || !north || !door || !window) return { group, lights };
+
+  const westFace = west.a[0] + west.t / 2;
+  const eastFace = east.a[0] - east.t / 2;
+  const northFace = north.a[1] + north.t / 2;
+  const westExtent = west.b[1];
+  const windowL = north.a[0] + window.start;
+  const windowR = windowL + window.width;
+  const tvZ = (west.a[1] + door.start + door.width + westExtent) / 2;
+  const ceiling = (x: number, z: number) => upperHeightAt(x, z, spec.parameters);
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0x201e1c,
+    roughness: 0.55,
+    metalness: 0.26,
+  });
+  const carbon = new THREE.MeshStandardMaterial({ color: 0x251d18, roughness: 0.8 });
+  const consoleOak = new THREE.MeshStandardMaterial({ color: 0x9d7355, roughness: 0.56 });
+  const screen = new THREE.MeshPhysicalMaterial({
+    color: 0x13181c,
+    roughness: 0.29,
+    metalness: 0.09,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.27,
+  });
+  const glow = new THREE.MeshStandardMaterial({
+    color: 0xffe6af,
+    emissive: 0xffb56b,
+    emissiveIntensity: 2.2,
+    roughness: 0.65,
+  });
+  const trackGlow = new THREE.MeshBasicMaterial({ color: 0xffe6bf });
+  const quieter = new THREE.MeshStandardMaterial({
+    color: 0xe7be86,
+    emissive: 0xffaa5d,
+    emissiveIntensity: 1.15,
+    roughness: 0.76,
+  });
+
+  function mesh(
+    name: string,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    kind: Part = "bedroom-decoration",
+    shadow = true,
+  ) {
+    const m = new THREE.Mesh(geo, mat);
+    m.name = `F2-BED · ${name}`;
+    m.userData = { kind, floor: 2, roomId: "F2-BED", styledBedroom: true };
+    m.castShadow = shadow;
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  }
+  function box(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    kind: Part = "bedroom-decoration",
+    shadow = true,
+  ) {
+    const m = mesh(name, new THREE.BoxGeometry(w, h, d), mat, kind, shadow);
+    m.position.set(x, y, z);
+    return m;
+  }
+  const slatStart = west.a[1] + door.start + door.width + 0.095;
+  const slatEnd = westExtent - 0.075;
+  const slatTop = Math.min(2.77, ceiling(westFace + 0.04, tvZ) - 0.065);
+  const slatBottom = 0.09;
+  const slatHeight = slatTop - slatBottom;
+  const slatMiddle = (slatStart + slatEnd) / 2;
+  box(
+    "подложка из тёмного войлока",
+    westFace + 0.012,
+    (slatTop + slatBottom) / 2,
+    slatMiddle,
+    0.012,
+    slatHeight,
+    slatEnd - slatStart,
+    carbon,
+  );
+  const colors = textureColors.map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.67 }),
+  );
+  const wood: THREE.BufferGeometry[][] = colors.map(() => []);
+  for (let z = slatStart + 0.014, i = 0; z < slatEnd - 0.018; z += 0.043, i++) {
+    wood[(i * 3 + Math.floor(i / 6)) % wood.length].push(
+      new THREE.BoxGeometry(0.022, slatHeight, 0.025).translate(
+        westFace + 0.03,
+        (slatTop + slatBottom) / 2,
+        z,
+      ),
+    );
+  }
+  wood.forEach((batch, i) => {
+    if (batch.length > 0) {
+      const joined = mergeGeometries(batch);
+      batch.forEach((g) => g.dispose());
+      if (joined) mesh(`дубовые рейки ${i + 1}`, joined, colors[i]);
+    }
+  });
+  box("ТВ · рама", westFace + 0.071, 1.46, tvZ, 0.044, 0.73, 1.3, metal);
+  box("ТВ · стекло экрана", westFace + 0.095, 1.46, tvZ, 0.007, 0.708, 1.278, screen);
+  box(
+    "ТВ · нижняя подсветка",
+    westFace + 0.049,
+    1.09,
+    tvZ,
+    0.013,
+    0.012,
+    1.22,
+    quieter,
+    undefined,
+    false,
+  );
+  box(
+    "ТВ · верхняя подсветка",
+    westFace + 0.049,
+    1.825,
+    tvZ,
+    0.013,
+    0.012,
+    1.22,
+    quieter,
+    undefined,
+    false,
+  );
+  box("подвесная ТВ-тумба", westFace + 0.197, 0.53, tvZ, 0.307, 0.26, 1.55, consoleOak);
+  [-0.52, 0, 0.52].forEach((z, i) => {
+    box(`фасад тумбы ${i + 1}`, westFace + 0.356, 0.527, tvZ + z, 0.021, 0.226, 0.498, colors[i]);
+    box(`утопленная ручка ${i + 1}`, westFace + 0.368, 0.594, tvZ + z, 0.007, 0.016, 0.27, carbon);
+  });
+
+  // Fabric has thin, continuous folds with a sculpted hem, not stacked strips.
+  function curtain(
+    name: string,
+    start: number,
+    end: number,
+    top: number,
+    bottom: number,
+    base: number,
+    waves: number,
+    amplitude: number,
+    fabric: THREE.Material,
+    phase = 0,
+  ) {
+    const cols = 42,
+      rows = 9;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (let j = 0; j <= rows; j++) {
+      const t = j / rows;
+      for (let i = 0; i <= cols; i++) {
+        const u = i / cols;
+        const wave = u * Math.PI * 2 * waves + phase + t * 0.31;
+        const fold = Math.sin(wave) + Math.sin(wave * 2 + 0.2) * 0.16;
+        positions.push(
+          THREE.MathUtils.lerp(start, end, u) + Math.sin(u * 15 + phase) * t * 0.012,
+          THREE.MathUtils.lerp(top, bottom, t) + Math.sin(u * 25 + phase) * t * 0.024,
+          base + fold * amplitude * (0.65 + t * 0.37) + 0.012 * Math.sin(Math.PI * t),
+        );
+        if (j < rows && i < cols) {
+          const a = j * (cols + 1) + i,
+            b = a + cols + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return mesh(name, geo, fabric, undefined, !fabric.transparent);
+  }
+  const olive = new THREE.MeshStandardMaterial({
+    color: 0x676650,
+    roughness: 1,
+    side: THREE.DoubleSide,
+  });
+  const sheer = new THREE.MeshStandardMaterial({
+    color: 0xf3eddf,
+    roughness: 0.93,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+  });
+  const curtainTop = Math.min(2.76, ceiling(windowR + 0.14, northFace + 0.2) - 0.095);
+  curtain(
+    "льняная штора слева",
+    windowL - 0.14,
+    windowL + 0.13,
+    curtainTop,
+    0.09,
+    northFace + 0.24,
+    4.5,
+    0.034,
+    olive,
+  );
+  curtain(
+    "льняная штора справа",
+    windowR - 0.1,
+    windowR + 0.085,
+    curtainTop,
+    0.09,
+    northFace + 0.24,
+    3.8,
+    0.038,
+    olive,
+    0.4,
+  );
+  curtain(
+    "тюль слева",
+    windowL + 0.02,
+    windowL + 0.31,
+    curtainTop - 0.036,
+    0.13,
+    northFace + 0.183,
+    4.5,
+    0.016,
+    sheer,
+  );
+  curtain(
+    "тюль справа",
+    windowR - 0.28,
+    windowR - 0.02,
+    curtainTop - 0.036,
+    0.13,
+    northFace + 0.183,
+    4.5,
+    0.015,
+    sheer,
+    0.9,
+  );
+  box(
+    "скрытый карниз",
+    (windowL + windowR) / 2,
+    curtainTop + 0.018,
+    northFace + 0.235,
+    window.width + 0.35,
+    0.042,
+    0.052,
+    metal,
+    "bedroom-ceiling-fixture",
+  );
+  box(
+    "линия света у окна",
+    (windowL + windowR) / 2,
+    curtainTop - 0.007,
+    northFace + 0.298,
+    window.width + 0.1,
+    0.011,
+    0.012,
+    quieter,
+    "bedroom-ceiling-fixture",
+    false,
+  );
+
+  const plinth = new THREE.MeshStandardMaterial({ color: 0x817361, roughness: 0.86 });
+  box("плинтус у изголовья", eastFace - 0.009, 0.04, 2.08, 0.02, 0.08, 4.09, plinth);
+  box(
+    "плинтус в ТВ-зоне",
+    westFace + 0.012,
+    0.04,
+    slatMiddle,
+    0.021,
+    0.08,
+    slatEnd - slatStart,
+    plinth,
+  );
+
+  const wallSconceZ = [0.86, 3.18];
+  wallSconceZ.forEach((z, i) => {
+    box(`бра ${i + 1} · основание`, eastFace - 0.029, 1.39, z, 0.056, 0.54, 0.062, metal);
+    box(
+      `бра ${i + 1} · матовый рассеиватель`,
+      eastFace - 0.06,
+      1.39,
+      z,
+      0.01,
+      0.43,
+      0.024,
+      glow,
+      undefined,
+      false,
+    );
+  });
+
+  // Flush tracks follow the actual sloping piecewise roof profile.
+  const ceilingKind = "bedroom-ceiling-fixture";
+  function withSlope(
+    name: string,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    width: number,
+    thickness: number,
+    material: THREE.Material,
+    shadow = false,
+  ) {
+    const direction = b.clone().sub(a);
+    const m = mesh(
+      name,
+      new THREE.BoxGeometry(width, thickness, direction.length()),
+      material,
+      ceilingKind,
+      shadow,
+    );
+    m.position.copy(a).lerp(b, 0.5);
+    const axisZ = direction.normalize();
+    const axisX = new THREE.Vector3(0, 1, 0).cross(axisZ).normalize();
+    const axisY = axisZ.clone().cross(axisX);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(axisX, axisY, axisZ));
+    return m;
+  }
+  function track(x: number, z: number, drop: number) {
+    return new THREE.Vector3(x, ceiling(x, z) - drop, z);
+  }
+  const slopeKnee =
+    (spec.parameters.upperMainWidth ?? eastFace) -
+    ((spec.parameters.upperHeight - spec.parameters.rightKneeHeight) *
+      spec.parameters.rightSlopeRun) /
+      (spec.parameters.technicalUpperHeight - spec.parameters.rightKneeHeight);
+  const railX = [6.19, slopeKnee, 8.44].filter(
+    (x, i, all) => i === 0 || i === all.length - 1 || (x > all[0] && x < all[all.length - 1]),
+  );
+  for (const z of [1.32, 2.89]) {
+    for (let i = 1; i < railX.length; i++) {
+      const a = railX[i - 1],
+        b = railX[i];
+      withSlope("чёрный трек", track(a, z, 0.038), track(b, z, 0.038), 0.046, 0.032, metal);
+      const inset = Math.min(0.13, (b - a) * 0.18);
+      withSlope(
+        "вставка тёплого света",
+        track(a + inset, z, 0.065),
+        track(b - inset, z, 0.065),
+        0.03,
+        0.019,
+        trackGlow,
+      );
+    }
+  }
+  // Omnidirectional room fill avoids bright cones on the bed and TV wall.
+  // Gentle local sources near each actual fixture create a warm edge wash
+  // with the short reach that a compact sconce or cabinet strip would have.
+  function point(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    power: number,
+    range: number,
+  ) {
+    const light = new THREE.PointLight(color, power, range, 2);
+    light.name = name;
+    light.position.set(x, y, z);
+    light.castShadow = false;
+    lights.add(light);
+  }
+  point("F2-BED · рассеянный свет треков", 7.08, 2.48, 2.08, 0xfff0de, 6.4, 5);
+  wallSconceZ.forEach((z, i) =>
+    point(`F2-BED · локальное сияние бра ${i + 1}`, eastFace - 0.38, 1.49, z, 0xffe0bb, 0.38, 1.25),
+  );
+  point("F2-BED · подсветка под ТВ", westFace + 0.38, 1.05, tvZ - 0.42, 0xffdfb8, 0.22, 1.05);
+  point("F2-BED · подсветка над ТВ", westFace + 0.36, 1.9, tvZ + 0.42, 0xffdfb8, 0.25, 1.08);
+  return { group, lights };
+}
