@@ -87,7 +87,6 @@ type SceneAPI = {
   bedroomShot: (shot: BedroomShot) => void;
   referenceShot: (id: ReferenceView) => void;
   screenshot: () => void;
-  photo: () => Promise<{ width: number; height: number }>;
   measure: () => void;
   clearMeasure: () => void;
 };
@@ -930,8 +929,12 @@ function Scene({
       );
       return;
     }
-    const fineInput = matchMedia("(pointer: fine)").matches;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, fineInput ? 2 : 1.5));
+    const fullLighting =
+      matchMedia("(pointer: fine)").matches &&
+      (navigator.hardwareConcurrency || 8) > 4 &&
+      renderer.capabilities.maxTextures >= 16 &&
+      renderer.extensions.has("EXT_color_buffer_float");
+    renderer.setPixelRatio(Math.min(devicePixelRatio, fullLighting ? 2 : 1.5));
     renderer.setClearColor(0xe9eef2);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -941,13 +944,14 @@ function Scene({
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 150);
     let shading: ReturnType<typeof createAmbientOcclusion>;
     try {
-      shading = createAmbientOcclusion(renderer, scene, camera, fineInput);
+      shading = createAmbientOcclusion(renderer, scene, camera, fullLighting);
     } catch (error) {
       console.warn("Ambient occlusion not available", error);
       shading = null;
     }
     const draw = () => {
-      if (shading && latest.current.view !== "plan" && latest.current.deepShadows) shading.render();
+      if (shading && latest.current.view !== "plan" && latest.current.deepShadows)
+        shading.render(latest.current.view === "walk");
       else renderer.render(scene, camera);
     };
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -961,9 +965,14 @@ function Scene({
     scene.add(root);
     const modelBounds = new THREE.Box3().setFromObject(root);
     const modelCenter = modelBounds.getCenter(new THREE.Vector3());
-    const daylight = createDaylight(scene, renderer, modelBounds, fineInput ? "high" : "balanced");
+    const daylight = createDaylight(
+      scene,
+      renderer,
+      modelBounds,
+      fullLighting ? "high" : "balanced",
+    );
     const horizonFog = new THREE.Fog(0xc3d0da, 36, 82);
-    const lawn = createOutdoorGround(modelBounds, { dense: fineInput });
+    const lawn = createOutdoorGround(modelBounds, { dense: fullLighting });
     scene.add(lawn);
     const grid = new THREE.GridHelper(32, 32, 0xb7c5cf, 0xd1dbe1);
     grid.position.set(modelCenter.x, modelBounds.min.y - 0.02, modelCenter.z);
@@ -1087,7 +1096,7 @@ function Scene({
     const interior = createInteriorScene(root, floors, spec);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
     const bedroomFurniture = createBedroomFurniture(spec);
-    const bedroomDetails = createBedroomDetails(spec);
+    const bedroomDetails = createBedroomDetails(spec, fullLighting);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
     // Emitters are positioned from measured openings, never from the camera.
     const levelTwo = spec.parameters.groundHeight + spec.parameters.slabThickness;
@@ -1132,19 +1141,21 @@ function Scene({
     const openPlanWindows = [
       ...(windowByRoom.get("F1-LIVING") ?? []),
       ...(windowByRoom.get("F1-KITCHEN") ?? []),
-    ].sort((a, b) => b.width * b.height - a.width * a.height);
+    ].sort((a, b) => b.width * b.height - a.width * a.height || b.x - a.x);
     windowByRoom.set("F1-LIVING", openPlanWindows);
     windowByRoom.set("F1-KITCHEN", openPlanWindows);
     const sunDirection = daylight.sun.position
       .clone()
       .sub(daylight.sun.target.position)
       .normalize();
-    const windowLighting = createWindowLighting(scene, windowByRoom, sunDirection);
+    const windowLighting = createWindowLighting(scene, windowByRoom, sunDirection, fullLighting);
     let litRoom = "";
     const updateInteriorLight = (id: string) => {
       if (litRoom === id) return;
       litRoom = id;
       windowLighting.setRoom(id);
+      daylight.setAperture(windowByRoom.get(id)?.[0]);
+      if (fullLighting) daylight.invalidateShadows(false);
       needsDraw = true;
     };
     let queuedBedroomShot: BedroomShot | undefined;
@@ -1365,57 +1376,6 @@ function Scene({
     controls.target.copy(target);
     home();
     state.current = { root, floors, camera, controls, home, resetMeasurement };
-    const photo = async () => {
-      // Work only on framebuffer resolution: CSS and camera projection stay
-      // unchanged, including when a walk pose or floor split is active.
-      const size = renderer.getSize(new THREE.Vector2());
-      const viewportRatio = renderer.getPixelRatio();
-      const { x: width, y: height } = size;
-      if (width <= 0 || height <= 0) throw new Error("Viewport is not ready");
-      const gl = renderer.getContext();
-      const limit = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
-      const edge = Math.min(fineInput ? 3840 : 2560, renderer.capabilities.maxTextureSize);
-      const budget = fineInput ? 3_200_000 : 2_200_000;
-      const safeRatio = Math.min(
-        viewportRatio * 2,
-        edge / Math.max(width, height),
-        Math.sqrt(budget / (width * height)),
-        limit[0] / width,
-        limit[1] / height,
-      );
-      const captureRatio = Math.max(viewportRatio, safeRatio);
-      const enlarged = captureRatio > viewportRatio + 0.001;
-      const useShading = latest.current.view !== "plan" && latest.current.deepShadows;
-      const capture = () =>
-        new Promise<Blob>((resolve, reject) => {
-          renderer.domElement.toBlob((blob) => {
-            if (blob) resolve(blob);
-            else reject(new Error("PNG encoding failed"));
-          }, "image/png");
-        });
-      let encoding: Promise<Blob>;
-      let imageWidth: number, imageHeight: number;
-      try {
-        if (enlarged) {
-          renderer.setPixelRatio(captureRatio);
-          if (useShading) shading?.resize(width, height, true);
-        }
-        draw();
-        imageWidth = renderer.domElement.width;
-        imageHeight = renderer.domElement.height;
-        // toBlob snapshots source pixels before the encoder runs asynchronously.
-        encoding = capture();
-      } finally {
-        if (enlarged) {
-          renderer.setPixelRatio(viewportRatio);
-          if (useShading) shading?.resize(width, height);
-          needsDraw = true;
-          draw();
-        }
-      }
-      save(await encoding, "house-view-hd.png");
-      return { width: imageWidth, height: imageHeight };
-    };
     const api = {
       home,
       focus,
@@ -1428,7 +1388,6 @@ function Scene({
       referenceShot: (id: ReferenceView) => {
         queuedReferenceShot = id;
       },
-      photo,
       screenshot: () => {
         draw();
         renderer.domElement.toBlob((b) => b && save(b, "house-view.png"), "image/png");
@@ -1507,7 +1466,6 @@ function Scene({
       const isPlan = s.view === "plan";
       grid.visible = isPlan;
       lawn.visible = !isPlan;
-      daylight.setView(isPlan, isWalk);
       scene.fog = isPlan ? null : horizonFog;
       lowerCut.constant = 1.15;
       upperCut.constant = floors[2].position.y + 1.15;
@@ -1552,6 +1510,11 @@ function Scene({
         }
         controls.update();
       }
+      daylight.setView(isPlan, isWalk);
+      bedroomDetails.lights.visible =
+        (isWalk ? litRoom === BEDROOM : !isPlan && floor !== "1" && !split) &&
+        s.furniture &&
+        s.showOriginal;
       kitchenLights.visible =
         isWalk && ["F1-KITCHEN", "F1-LIVING"].includes(litRoom) && s.furniture && s.showOriginal;
       office.lights.visible = isWalk && litRoom === "F1-OFFICE";
@@ -1575,7 +1538,6 @@ function Scene({
         garage.fixtures.visible = !isPlan && (isWalk || s.ceilings);
         garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
-        bedroomDetails.lights.visible = !isPlan && floor !== "1" && !split;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
           const bedroom = o.userData.roomId === BEDROOM;
@@ -1745,7 +1707,6 @@ export default function Home() {
   });
   const [designOpen, setDesignOpen] = useState(false);
   const [deepShadows, setDeepShadows] = useState(true);
-  const [photoBusy, setPhotoBusy] = useState(false);
   const [showOriginal, setShowOriginal] = useState(true);
   const api = useRef<SceneAPI | null>(null);
   useEffect(() => {
@@ -1764,19 +1725,6 @@ export default function Home() {
   const notify = (s: string) => {
     setToast(s);
     setTimeout(() => setToast(""), 3500);
-  };
-  const takePhoto = async () => {
-    if (!api.current || photoBusy) return;
-    setPhotoBusy(true);
-    try {
-      const { width, height } = await api.current.photo();
-      notify(`Фото HD сохранено · ${width} × ${height}`);
-    } catch (error) {
-      console.warn("HD capture failed", error);
-      notify("Не удалось сохранить фото HD. Попробуйте обычный снимок.");
-    } finally {
-      setPhotoBusy(false);
-    }
   };
   const exportJSON = () => {
     save(
@@ -2204,17 +2152,6 @@ export default function Home() {
               )}
               <button title="Сохранить изображение" onClick={() => api.current?.screenshot()}>
                 <Camera size={19} />
-              </button>
-              <button
-                type="button"
-                title="Фото HD · PNG с повышенным разрешением"
-                aria-label="Сохранить фото HD"
-                disabled={photoBusy}
-                onClick={takePhoto}
-              >
-                <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.025em" }}>
-                  {photoBusy ? "…" : "HD"}
-                </span>
               </button>
             </div>
           )}

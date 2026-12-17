@@ -113,6 +113,7 @@ export function createAmbientOcclusion(
 
       float sampleOcclusion(vec2 uv) {
         float depth = viewDistance(uv);
+        float slope = fwidth(depth);
         if (depth >= cameraFar * 0.999) return 1.0;
         vec2 grid = uv * aoSize - 0.5;
         vec2 texel = floor(grid);
@@ -125,7 +126,10 @@ export function createAmbientOcclusion(
         // Detail eventually becomes smaller than the low-res AO samples.
         // Fade that unreliable distant contribution instead of letting it
         // crawl across objects as the camera moves.
-        return mix(contact, 1.0, smoothstep(3.0, 10.0, depth));
+        // Reject unreliable dark dots at thin silhouettes. Neighbouring
+        // pixels on the same surface still retain the contact shadow.
+        float silhouette = smoothstep(0.03, 0.17, slope / max(depth,0.1));
+        return mix(contact, 1.0, max(0.62*silhouette,smoothstep(3.0, 10.0, depth)));
       }
       void main() {
         vec3 base = texture2D(tColor, vUv).rgb;
@@ -153,21 +157,11 @@ export function createAmbientOcclusion(
   const composite = new FullScreenQuad(mat);
 
   let renderable = false;
-  let interactiveSamples = samples;
-  function resize(w: number, h: number, photo = false) {
+  function resize(w: number, h: number) {
     const pixelRatio = renderer.getPixelRatio();
-    const scale = photo
-      ? pixelRatio
-      : Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
+    const scale = Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
     const width = Math.max(2, Math.round(w * scale));
     const height = Math.max(2, Math.round(h * scale));
-    const targetSamples = photo ? 0 : interactiveSamples;
-    if (buffer.samples !== targetSamples) {
-      buffer.dispose();
-      buffer.samples = targetSamples;
-      mat.defines.DOMIK_POST_AA = targetSamples === 0 ? 1 : 0;
-      mat.needsUpdate = true;
-    }
     buffer.setSize(width, height);
     // Guard against driver-specific attachment combinations. Degrade the
     // filter, then fall back to the ordinary canvas rather than a black view.
@@ -178,7 +172,6 @@ export function createAmbientOcclusion(
     if (!renderable && buffer.samples) {
       buffer.dispose();
       buffer.samples = 0;
-      interactiveSamples = 0;
       mat.defines.DOMIK_POST_AA = 1;
       mat.needsUpdate = true;
       renderer.setRenderTarget(buffer);
@@ -188,7 +181,7 @@ export function createAmbientOcclusion(
     mat.uniforms.invSize.value.set(1 / width, 1 / height);
     const aoScale = Math.min(
       desktop ? 0.66 : 0.55,
-      (photo ? (desktop ? 1440 : 830) : desktop ? 820 : 450) / Math.max(width, height),
+      (desktop ? 820 : 450) / Math.max(width, height),
     );
     const aoWidth = Math.max(2, Math.round(width * aoScale));
     const aoHeight = Math.max(2, Math.round(height * aoScale));
@@ -198,7 +191,9 @@ export function createAmbientOcclusion(
 
   return {
     resize,
-    render() {
+    render(walk: boolean) {
+      mat.uniforms.amount.value = walk ? (desktop ? 0.84 : 0.76) : desktop ? 0.58 : 0.47;
+      ao.gtaoMaterial.uniforms.scale.value = walk ? 1.65 : 1.08;
       if (!renderable) {
         renderer.render(scene, camera);
         return;

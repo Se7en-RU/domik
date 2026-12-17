@@ -58,10 +58,10 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
   const chrome = finish(0x96948f, 0.29, 0.72);
   const appliance = new THREE.MeshPhysicalMaterial({
     color: 0x1d2123,
-    roughness: 0.26,
+    roughness: 0.18,
     metalness: 0.28,
     clearcoat: 0.75,
-    clearcoatRoughness: 0.34,
+    clearcoatRoughness: 0.17,
   });
 
   for (const frame of frames) {
@@ -228,12 +228,13 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
 
   function led(group: THREE.Group, width: number, z: number) {
     box(group, warm, 0, 0.008, z, width * 0.94, 0.013, 0.017, 0.002);
-    // Warm stationary bounce, no new shadow maps. Kept in a separate switchable group.
+    // Match the luminous strip's span. Keep the light under the cabinet.
     group.updateWorldMatrix(true, false);
     lights.updateWorldMatrix(true, false);
     const origin = group.localToWorld(new THREE.Vector3(0, -0.07, z + 0.075));
     lights.worldToLocal(origin);
-    const light = new THREE.PointLight(0xffcf9a, Math.min(5, width * 2.7), 1.2, 2);
+    const light = new THREE.RectAreaLight(0xffd09f, 20, width * 0.94, 0.068);
+    light.rotation.set(-Math.PI / 2, group.rotation.y, 0, "YXZ");
     light.position.copy(origin);
     lights.add(light);
   }

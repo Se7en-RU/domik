@@ -72,7 +72,10 @@ function wovenFabric(knitted: boolean) {
         : 0.38 * crossing + 0.28 * Math.cos(warp) + 0.22 * Math.cos(weft);
       const p = (y * size + x) * 4;
       const bump = 142 + 74 * pattern + fleck * 24;
-      const tone = 239 + (knitted ? 12 : 9) * pattern + fleck * 7;
+      const nap =
+        Math.sin((3 * warp) / (knitted ? 13 : 29) + 1.8 * Math.sin(py * tau * 2)) *
+        Math.cos(px * tau * 5 - py * tau * 3);
+      const tone = 232 + (knitted ? 17 : 14) * pattern + fleck * 11 + nap * 5;
       relief.set([bump, bump, bump, 255], p);
       yarn.set([tone, tone, tone, 255], p);
     }
@@ -83,7 +86,8 @@ function wovenFabric(knitted: boolean) {
     map.generateMipmaps = true;
     map.minFilter = THREE.LinearMipmapLinearFilter;
     map.magFilter = THREE.LinearFilter;
-    map.repeat.set(knitted ? 2 : 2.5, knitted ? 3 : 2.5);
+    map.anisotropy = 4;
+    map.repeat.set(knitted ? 4 : 3, knitted ? 4 : 3);
     if (srgb) map.colorSpace = THREE.SRGBColorSpace;
     map.needsUpdate = true;
     return map;
@@ -126,7 +130,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       roughness: 0.93,
       ...(knitted ? knit : linen),
       bumpScale,
-      sheen: knitted ? 0.28 : 0.24,
+      sheen: knitted ? 0.16 : 0.12,
       sheenRoughness: 0.97,
       sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.32),
     });
@@ -252,7 +256,14 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         const foot =
           0.72 * Math.sin(10.5 * Math.PI * v + 3.1 * u) * Math.exp(-(((u - 0.18) / 0.28) ** 2));
         const cover = 1 - 0.73 * THREE.MathUtils.smoothstep(v, 0.59, 0.81);
-        lift = (ridge + foot) * folds * cloud * top * cover;
+        // Cloth tension gathers at the tucked sides. Vary the length and
+        // direction of each pleat, tapering the ridges towards the centre.
+        const edge = Math.abs(2 * centerU);
+        const pleat = v + 0.14 * Math.sin(3.5 * u + 0.5) + 0.04 * Math.sin(11 * u + 4 * v);
+        const creases =
+          Math.pow(Math.max(0, Math.cos(pleat * 32 + u * 7)), 3) * 0.88 -
+          0.55 * Math.pow(Math.max(0, Math.cos(pleat * 32 + u * 7 + 1.9)), 2);
+        lift = (ridge * 1.15 + foot + creases * edge * 1.96) * folds * cloud * top * cover;
         lift -=
           0.05 *
           Math.pow(Math.abs(2 * centerU), 8) *
@@ -273,11 +284,15 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         lift += 0.018 * Math.exp(-(((v - 0.075) / 0.055) ** 2)) * top;
       } else if (isPillow) {
         const squish =
-          0.59 +
-          0.42 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
-        vtx.y *= squish;
+          0.42 +
+          0.71 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
+        const edge = Math.max(Math.abs(2 * centerU), Math.abs(2 * centerV));
+        const pinch =
+          Math.pow(edge, 3) *
+          (0.068 * Math.sin(27 * u + v * 11 + phase) + 0.075 * Math.sin(21 * v + 12 * u + phase));
+        vtx.y *= squish + pinch;
         lift =
-          (0.57 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
+          (0.87 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
             0.37 * Math.sin(v * 24 - u * 18 + phase)) *
           folds *
           cloud *
