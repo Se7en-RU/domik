@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import type originalSpec from "../lib/house.json";
+import { floorSeams } from "./floor-seams";
 
 type Spec = typeof originalSpec;
 type Finish = "oak" | "garage-tile" | "olive" | "plaster" | "ceiling";
@@ -8,6 +9,11 @@ const ROOM = "F2-BED";
 const PERIOD = 16;
 const BOARD = 0.095;
 const ROTATION = Math.SQRT1_2;
+const oakUV = (x: number, z: number) => [
+  ((x + z) * ROTATION) / (BOARD * PERIOD),
+  ((z - x) * ROTATION) / (BOARD * PERIOD),
+];
+const tileUV = (x: number, z: number) => [x / 1.5, z / 1.5];
 
 function hash(x: number, y: number) {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -359,10 +365,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         );
         attrs.normals.push(normal.x, normal.y, normal.z);
         if (finish === "oak") {
-          const tile = BOARD * PERIOD;
-          attrs.uvs.push(((p.x + p.z) * ROTATION) / tile, ((p.z - p.x) * ROTATION) / tile);
+          attrs.uvs.push(...oakUV(p.x, p.z));
         } else if (finish === "garage-tile") {
-          attrs.uvs.push(p.x / 1.5, p.z / 1.5);
+          attrs.uvs.push(...tileUV(p.x, p.z));
         } else if (kind === "wall") {
           attrs.uvs.push((p.x * normal.z - p.z * normal.x) / 1.88, p.y / 1.88);
         } else {
@@ -395,6 +400,39 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     overlays.push({ layer, roomId, kind });
   }
 
+  const seams: THREE.Mesh[] = [];
+  for (const patch of floorSeams(spec)) {
+    const slab = root.getObjectByName(patch.garage ? "GARAGE-SLAB" : `F${patch.floor}-SLAB`);
+    if (!slab) continue;
+    // Keep the fill below adjacent 12 mm room skins, but above the slab.
+    // The patches don't alter intersections used by dimensions or walking.
+    const y = (patch.garage ? spec.garage.floorOffset : 0) + 0.01;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        patch.points.flatMap(([x, z]) => [x, y, z]),
+        3,
+      ),
+    );
+    geometry.setAttribute(
+      "uv",
+      new THREE.Float32BufferAttribute(
+        patch.points.flatMap(([x, z]) => (patch.garage ? tileUV(x, z) : oakUV(x, z))),
+        2,
+      ),
+    );
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material(patch.garage ? "garage-tile" : "oak"));
+    mesh.name = `Floor finish at ${patch.id}`;
+    mesh.userData = { floor: patch.floor, kind: "floor-finish" };
+    mesh.receiveShadow = true;
+    mesh.raycast = () => {};
+    slab.add(mesh);
+    seams.push(mesh);
+  }
+
   return {
     apply(show: (roomId: string, surface: "floor" | "walls" | "ceiling") => boolean) {
       for (const { layer, roomId, kind } of overlays)
@@ -404,6 +442,10 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         );
     },
     dispose() {
+      for (const seam of seams) {
+        seam.removeFromParent();
+        seam.geometry.dispose();
+      }
       for (const { layer } of overlays) {
         layer.removeFromParent();
         layer.traverse((object) => {
