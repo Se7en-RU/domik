@@ -15,8 +15,11 @@ import { createAmbientOcclusion } from "./ambient-occlusion";
 import { configureHouseMaterial } from "./realistic-materials";
 import { createOutdoorGround } from "./outdoor";
 import { createBedroomFurniture } from "./bedroom-furniture";
-import { createBedroomSurfaces } from "./bedroom-surfaces";
+import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
+import { applyKitchenReference } from "./kitchen-reference";
+import { createOfficeReference } from "./office-reference";
+import { createGarageReference, createGarageWallFinish } from "./garage-reference";
 import { DesignPanel } from "./design-panel";
 import {
   DESIGN_STORAGE_KEY,
@@ -70,11 +73,19 @@ type Floor = "all" | "1" | "2";
 type View = "orbit" | "walk" | "plan" | "front" | "dimensions";
 type BedroomShot = "bed" | "tv";
 const BEDROOM = "F2-BED";
+const referenceViews = {
+  "F1-KITCHEN": { label: "Кухня", from: [4.23, 2.48], toward: [8.52, 1.33, 1.93] },
+  "F1-OFFICE": { label: "Кабинет", from: [2.91, 7.53], toward: [0.98, 1.44, 9.0] },
+  "F1-GARAGE": { label: "Гараж", from: [9.28, 13.94], toward: [9.78, 0.9, 8.35] },
+} as const;
+type ReferenceView = keyof typeof referenceViews;
+const isReferenceView = (id: string): id is ReferenceView => Object.hasOwn(referenceViews, id);
 type SceneAPI = {
   home: () => void;
   focus: (id: string) => void;
   floor: (floor: Floor) => void;
   bedroomShot: (shot: BedroomShot) => void;
+  referenceShot: (id: ReferenceView) => void;
   screenshot: () => void;
   photo: () => Promise<{ width: number; height: number }>;
   measure: () => void;
@@ -986,7 +997,9 @@ function Scene({
           else if (/BATH|SHOWER/.test(id)) o.material.color.set(0xd2c7b9);
           else o.material.color.set(0xc5ac91);
         } else if (o.userData.kind === "wall") {
-          o.material.color.set(0xe4dbce);
+          o.material.color.set(
+            String(o.userData.wallId).startsWith("GARAGE-") ? 0xeeeeeb : 0xe4dbce,
+          );
         } else if (o.userData.kind === "ceiling") {
           o.material.color.set(0xe8dfd3);
           if (o.userData.floor === 1 && o.userData.roomId !== spec.garage.roomId) {
@@ -1049,9 +1062,30 @@ function Scene({
       }
     });
     detailLivingKitchenFurniture(root);
+    const kitchenLights = applyKitchenReference(root, spec);
+    const office = createOfficeReference(spec);
+    const garage = createGarageReference(spec, root);
+    const garageWallsFinish = createGarageWallFinish(spec);
+    floors[1].add(garageWallsFinish);
+    garage.furniture.traverse((object) => {
+      if (object instanceof THREE.Mesh)
+        object.userData = { floor: 1, roomId: spec.garage.roomId, kind: "reference-decoration" };
+    });
+    garage.fixtures.traverse((object) => {
+      if (object instanceof THREE.Mesh)
+        object.userData = { floor: 1, roomId: spec.garage.roomId, kind: "garage-fixture" };
+    });
+    const garageLights = garage.fixtures.children.filter((object) => object instanceof THREE.Light);
+    floors[1].add(
+      office.furniture,
+      office.finishes,
+      office.lights,
+      garage.furniture,
+      garage.fixtures,
+    );
     const walk = createWalkthrough({ camera, canvas: renderer.domElement, root });
     const interior = createInteriorScene(root, floors, spec);
-    const bedroomSurfaces = createBedroomSurfaces(root, spec);
+    const referenceSurfaces = createReferenceSurfaces(root, spec);
     const bedroomFurniture = createBedroomFurniture(spec);
     const bedroomDetails = createBedroomDetails(spec);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
@@ -1114,6 +1148,7 @@ function Scene({
       needsDraw = true;
     };
     let queuedBedroomShot: BedroomShot | undefined;
+    let queuedReferenceShot: ReferenceView | undefined;
     let shownDesign: InteriorDesign | undefined;
     let walking = false;
     let visibleMeshes: THREE.Mesh[] = [];
@@ -1294,6 +1329,13 @@ function Scene({
       if (!room) return;
       if (latest.current.view === "walk") {
         if (!walking) return;
+        if (isReferenceView(id)) {
+          const { from, toward } = referenceViews[id];
+          if (walk.place(from[0], from[1], 1)) {
+            walk.lookToward(toward[0], toward[1], toward[2]);
+            return;
+          }
+        }
         const isUpper = room.floor === 2;
         if (room.id === "F2-STAIR") {
           placeOnFloor("2");
@@ -1383,6 +1425,9 @@ function Scene({
       bedroomShot: (shot: BedroomShot) => {
         queuedBedroomShot = shot;
       },
+      referenceShot: (id: ReferenceView) => {
+        queuedReferenceShot = id;
+      },
       photo,
       screenshot: () => {
         draw();
@@ -1432,8 +1477,6 @@ function Scene({
         spec.parameters.groundHeight + spec.parameters.slabThickness + (split ? 4.8 : 0);
       if (shownDesign !== s.design) {
         interior.apply(s.design);
-        const overrides = s.design.rooms[BEDROOM];
-        bedroomSurfaces.apply(!overrides?.walls && !overrides?.floor && !overrides?.ceiling);
         shownDesign = s.design;
         visibleMeshes = [];
         root.traverse((o) => {
@@ -1457,6 +1500,10 @@ function Scene({
         bedroomShot(queuedBedroomShot);
         queuedBedroomShot = undefined;
       }
+      if (queuedReferenceShot && isWalk) {
+        focus(queuedReferenceShot);
+        queuedReferenceShot = undefined;
+      }
       const isPlan = s.view === "plan";
       grid.visible = isPlan;
       lawn.visible = !isPlan;
@@ -1473,7 +1520,15 @@ function Scene({
         );
         const isBedroom = currentRoom?.id === BEDROOM;
         updateInteriorLight(currentRoom?.id ?? "");
-        const framing = isBedroom && camera.aspect < 0.9 ? 86 : 62;
+        const detailed = isBedroom || isReferenceView(currentRoom?.id ?? "");
+        const framing =
+          detailed && camera.aspect < 0.9
+            ? 86
+            : currentRoom?.id === spec.garage.roomId
+              ? 71
+              : currentRoom?.id === "F1-OFFICE"
+                ? 74
+                : 62;
         if (camera.fov !== framing) {
           camera.fov = framing;
           camera.updateProjectionMatrix();
@@ -1497,19 +1552,36 @@ function Scene({
         }
         controls.update();
       }
+      kitchenLights.visible =
+        isWalk && ["F1-KITCHEN", "F1-LIVING"].includes(litRoom) && s.furniture && s.showOriginal;
+      office.lights.visible = isWalk && litRoom === "F1-OFFICE";
+      for (const light of garageLights) light.visible = isWalk && litRoom === spec.garage.roomId;
       if (needsAppearance || lastVisibility !== s) {
         needsAppearance = false;
         lastVisibility = s;
         daylight.invalidateShadows();
         needsDraw = true;
+        referenceSurfaces.apply(
+          (id, surface) =>
+            !s.design.rooms[id]?.[surface] && (surface !== "floor" || isWalk || id !== s.selected),
+        );
         const customBedroomFurniture = !!s.design.rooms[BEDROOM]?.furniture.length;
         bedroomFurniture.visible = !customBedroomFurniture;
+        office.furniture.visible =
+          s.furniture && s.showOriginal && !s.design.rooms["F1-OFFICE"]?.furniture.length;
+        office.finishes.visible = isWalk;
+        garage.furniture.visible =
+          s.furniture && s.showOriginal && !s.design.rooms[spec.garage.roomId]?.furniture.length;
+        garage.fixtures.visible = !isPlan && (isWalk || s.ceilings);
+        garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
         bedroomDetails.lights.visible = !isPlan && floor !== "1" && !split;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
           const bedroom = o.userData.roomId === BEDROOM;
-          const obsolete = bedroom && !o.userData.styledBedroom && !o.userData.designFurniture;
+          const obsolete =
+            (bedroom && !o.userData.styledBedroom && !o.userData.designFurniture) ||
+            (!o.userData.officeReference && office.replacedIds.has(o.userData.furnitureId));
           const onFloor =
             floor === "all" ||
             String(o.userData.floor) === floor ||
@@ -1533,6 +1605,7 @@ function Scene({
                         : k === "window"
                           ? s.windows
                           : true);
+          if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
           // Atmospheric haze softens the distant lawn, not the house during a tall mobile orbit.
@@ -1541,7 +1614,9 @@ function Scene({
             mat.needsUpdate = true;
           }
           mat.clippingPlanes =
-            !isWalk && s.cut && ["wall", "window", "stair-wall", "electrical"].includes(k)
+            !isWalk &&
+            s.cut &&
+            ["wall", "garage-wall-finish", "window", "stair-wall", "electrical"].includes(k)
               ? o.userData.floor === 2 || (k === "stair-wall" && floor === "2")
                 ? upperPlanes
                 : lowerPlanes
@@ -1597,7 +1672,7 @@ function Scene({
       controls.dispose();
       walk.dispose();
       interior.dispose();
-      bedroomSurfaces.dispose();
+      referenceSurfaces.dispose();
       windowLighting.dispose();
       daylight.dispose();
       shading?.dispose();
@@ -1818,6 +1893,16 @@ export default function Home() {
     setShowOriginal(true);
     setView("walk");
     api.current?.bedroomShot(shot);
+  };
+  const showReferenceShot = (id: ReferenceView) => {
+    setFloor("1");
+    setSelected(id);
+    setSide(false);
+    setDesignOpen(false);
+    setFurniture(true);
+    setShowOriginal(true);
+    setView("walk");
+    api.current?.referenceShot(id);
   };
   const toggle = (
     value: boolean,
@@ -2058,7 +2143,7 @@ export default function Home() {
             )}
           </div>
           {view !== "dimensions" && view !== "plan" && !designOpen && (
-            <div className="bedroom-shots" aria-label="Детальные виды спальни">
+            <div className="bedroom-shots" aria-label="Детальные виды комнат">
               {view !== "walk" || selected !== BEDROOM ? (
                 <button type="button" onClick={() => showBedroomShot("bed")}>
                   <Camera size={15} /> Детальная спальня
@@ -2073,6 +2158,23 @@ export default function Home() {
                   </button>
                 </>
               )}
+              <select
+                aria-label="Ракурс комнаты"
+                value={view === "walk" && selected && isReferenceView(selected) ? selected : ""}
+                onChange={(event) => {
+                  const id = event.currentTarget.value;
+                  if (isReferenceView(id)) showReferenceShot(id);
+                }}
+              >
+                <option value="" disabled>
+                  Ракурс комнаты
+                </option>
+                {Object.entries(referenceViews).map(([id, room]) => (
+                  <option value={id} key={id}>
+                    {room.label}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
           {view !== "dimensions" && (

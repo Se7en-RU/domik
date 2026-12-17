@@ -1,13 +1,19 @@
 import * as THREE from "three";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import type originalSpec from "../lib/house.json";
+import { floorSeams } from "./floor-seams";
 
 type Spec = typeof originalSpec;
-type Finish = "oak" | "olive" | "plaster" | "ceiling";
+type Finish = "oak" | "garage-tile" | "olive" | "plaster" | "ceiling";
 const ROOM = "F2-BED";
 const PERIOD = 16;
 const BOARD = 0.095;
 const ROTATION = Math.SQRT1_2;
+const oakUV = (x: number, z: number) => [
+  ((x + z) * ROTATION) / (BOARD * PERIOD),
+  ((z - x) * ROTATION) / (BOARD * PERIOD),
+];
+const tileUV = (x: number, z: number) => [x / 1.5, z / 1.5];
 
 function hash(x: number, y: number) {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -134,6 +140,35 @@ function oakTextures() {
   };
 }
 
+// A repeating two-by-two modular porcelain tile. Keep the grout and slate
+// relief at real scale, softly filtered at oblique angles.
+function garageTextures() {
+  const size = 256;
+  const color = new Uint8Array(size * size * 4);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (2 * (x + 0.5)) / size,
+        v = (2 * (y + 0.5)) / size;
+      const fx = u % 1,
+        fy = v % 1;
+      const edge = Math.min(fx, 1 - fx, fy, 1 - fy);
+      const grout = 1 - THREE.MathUtils.smoothstep(edge, 0.002, 0.008);
+      const slate =
+        69 +
+        (noise(u * 3, v * 3, 73, 6) - 0.5) * 13 +
+        (noise(u * 17, v * 13, 69) - 0.5) * 5 +
+        (hash(x, y) - 0.5) * 4;
+      const tint = (hash(Math.floor(u), Math.floor(v)) - 0.5) * 7;
+      const t = THREE.MathUtils.lerp(slate + tint, 47, grout);
+      const k = x + y * size;
+      color.set([t, t + 1, t + 2, 255], k * 4);
+      height[k] = (slate - 68) * 0.006 - grout * 0.11;
+    }
+  }
+  return { map: texture(color, size, true), normalMap: normalTexture(height, size, 2.5) };
+}
+
 function limewashTextures() {
   const size = 256;
   const cloud = new Uint8Array(size * size * 4);
@@ -172,11 +207,10 @@ function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: 
   return clipped;
 }
 
-export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
+export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   const room = spec.rooms.find(({ id }) => id === ROOM);
-  if (!room) return { apply(_active: boolean) {}, dispose() {} };
-  const accentX = Math.max(...room.polygon.map(([x]) => x));
-  const overlays: THREE.Group[] = [];
+  const accentX = room ? Math.max(...room.polygon.map(([x]) => x)) : Infinity;
+  const overlays: { layer: THREE.Group; roomId: string; kind: string }[] = [];
   const mats = new Map<Finish, THREE.MeshStandardMaterial>();
   let plaster: ReturnType<typeof limewashTextures> | undefined;
   const owned = new Set<THREE.Texture>();
@@ -185,9 +219,11 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
   root.traverse((object) => {
     if (
       object instanceof THREE.Mesh &&
-      object.userData.floor === room.floor &&
-      ((object.userData.roomId === ROOM && ["room", "ceiling"].includes(object.userData.kind)) ||
-        (object.userData.kind === "wall" && object.userData.wallId))
+      (object.userData.kind === "room" ||
+        (room &&
+          object.userData.floor === room.floor &&
+          ((object.userData.kind === "ceiling" && object.userData.roomId === ROOM) ||
+            (object.userData.kind === "wall" && object.userData.wallId))))
     )
       sources.push(object);
   });
@@ -211,6 +247,15 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
         normalScale: new THREE.Vector2(0.58, 0.58),
         side: THREE.DoubleSide,
       });
+    } else if (finish === "garage-tile") {
+      const maps = garageTextures();
+      for (const map of Object.values(maps)) owned.add(map);
+      source = new THREE.MeshStandardMaterial({
+        ...maps,
+        roughness: 0.78,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        side: THREE.DoubleSide,
+      });
     } else {
       if (!plaster) {
         plaster = limewashTextures();
@@ -224,13 +269,14 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
         side: THREE.DoubleSide,
       });
     }
-    source.name = `Bedroom ${finish}`;
+    source.name = `Reference finish ${finish}`;
     mats.set(finish, source);
     return source;
   }
 
   for (const body of sources) {
-    const { kind } = body.userData;
+    const { kind, floor } = body.userData;
+    const roomId: string = kind === "wall" ? ROOM : body.userData.roomId;
     const pos = body.geometry.getAttribute("position");
     if (!pos || body.geometry.getIndex()) continue;
     const limits = new Map<string, [number, number]>();
@@ -256,6 +302,7 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
       let finish: Finish;
       let direction: THREE.Vector3;
       if (kind === "wall") {
+        if (!room) continue;
         if (Math.abs(normal.y) > 0.1) continue;
         // A structural triangle can span several rooms. Clip against the
         // bedroom's edge coordinates before marking the inward-facing portion.
@@ -302,7 +349,7 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
           )
         )
           continue;
-        finish = isFloor ? "oak" : "ceiling";
+        finish = isFloor ? (roomId === spec.garage.roomId ? "garage-tile" : "oak") : "ceiling";
         if (normal.y > 0 !== isFloor) normal.negate();
         direction = isFloor ? upward : normal;
       }
@@ -318,8 +365,9 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
         );
         attrs.normals.push(normal.x, normal.y, normal.z);
         if (finish === "oak") {
-          const tile = BOARD * PERIOD;
-          attrs.uvs.push(((p.x + p.z) * ROTATION) / tile, ((p.z - p.x) * ROTATION) / tile);
+          attrs.uvs.push(...oakUV(p.x, p.z));
+        } else if (finish === "garage-tile") {
+          attrs.uvs.push(...tileUV(p.x, p.z));
         } else if (kind === "wall") {
           attrs.uvs.push((p.x * normal.z - p.z * normal.x) / 1.88, p.y / 1.88);
         } else {
@@ -329,8 +377,7 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
     }
     if (!byFinish.size) continue;
     const layer = new THREE.Group();
-    layer.name = "Bedroom finish layer";
-    layer.userData = { bedroomFinish: true };
+    layer.name = `Reference finish layer: ${roomId}`;
     layer.visible = false;
     for (const [finish, { positions, normals, uvs }] of byFinish) {
       const geometry = new THREE.BufferGeometry();
@@ -338,27 +385,68 @@ export function createBedroomSurfaces(root: THREE.Object3D, spec: Spec) {
       geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
       const overlay = new THREE.Mesh(geometry, material(finish));
-      overlay.name = `F2-BED ${finish}`;
+      overlay.name = `${roomId} ${finish}`;
       overlay.userData = {
-        floor: room.floor,
-        roomId: ROOM,
+        floor,
+        roomId,
         kind: kind === "room" ? "floor-finish" : kind,
-        bedroomFinish: true,
+        bedroomFinish: kind === "ceiling",
       };
       overlay.receiveShadow = true;
       overlay.raycast = () => {};
       layer.add(overlay);
     }
     body.add(layer);
-    overlays.push(layer);
+    overlays.push({ layer, roomId, kind });
+  }
+
+  const seams: THREE.Mesh[] = [];
+  for (const patch of floorSeams(spec)) {
+    const slab = root.getObjectByName(patch.garage ? "GARAGE-SLAB" : `F${patch.floor}-SLAB`);
+    if (!slab) continue;
+    // Keep the fill below adjacent 12 mm room skins, but above the slab.
+    // The patches don't alter intersections used by dimensions or walking.
+    const y = (patch.garage ? spec.garage.floorOffset : 0) + 0.01;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        patch.points.flatMap(([x, z]) => [x, y, z]),
+        3,
+      ),
+    );
+    geometry.setAttribute(
+      "uv",
+      new THREE.Float32BufferAttribute(
+        patch.points.flatMap(([x, z]) => (patch.garage ? tileUV(x, z) : oakUV(x, z))),
+        2,
+      ),
+    );
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material(patch.garage ? "garage-tile" : "oak"));
+    mesh.name = `Floor finish at ${patch.id}`;
+    mesh.userData = { floor: patch.floor, kind: "floor-finish" };
+    mesh.receiveShadow = true;
+    mesh.raycast = () => {};
+    slab.add(mesh);
+    seams.push(mesh);
   }
 
   return {
-    apply(active: boolean) {
-      for (const layer of overlays) layer.visible = active;
+    apply(show: (roomId: string, surface: "floor" | "walls" | "ceiling") => boolean) {
+      for (const { layer, roomId, kind } of overlays)
+        layer.visible = show(
+          roomId,
+          kind === "room" ? "floor" : kind === "wall" ? "walls" : "ceiling",
+        );
     },
     dispose() {
-      for (const layer of overlays) {
+      for (const seam of seams) {
+        seam.removeFromParent();
+        seam.geometry.dispose();
+      }
+      for (const { layer } of overlays) {
         layer.removeFromParent();
         layer.traverse((object) => {
           if (object instanceof THREE.Mesh) object.geometry.dispose();

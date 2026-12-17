@@ -1,0 +1,561 @@
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type model from "../lib/house.json";
+import { configureHouseMaterial } from "./realistic-materials";
+
+const OFFICE = "F1-OFFICE";
+
+export function createOfficeReference(spec: typeof model) {
+  const furniture = new THREE.Group();
+  const finishes = new THREE.Group();
+  const lights = new THREE.Group();
+  furniture.name = "Кабинет · мебель по референсу";
+  finishes.name = "Кабинет · отделка и светильники";
+  lights.name = "Кабинет · локальный свет";
+  const replacedIds = new Set<string>();
+  let accent: THREE.Mesh | undefined;
+  const room = spec.rooms.find((r) => r.id === OFFICE);
+  const wall = spec.walls.find((w) => w.id === "F1-W04");
+  const window = wall?.openings?.find((o) => o.id === "F1-WIN06");
+  const wardrobe = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-WARDROBE");
+  const desk = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-DESK");
+  const chair = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-CHAIR");
+  if (!room || !wall || !window || !wardrobe || !desk || !chair)
+    return { furniture, finishes, lights, replacedIds, accent };
+
+  const paint = (color: number, roughness = 0.77, metalness = 0) =>
+    new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const graphite = paint(0x3a3936);
+  const carcass = paint(0x302a26);
+  const deskMat = paint(0x484441);
+  const black = paint(0x20201f, 0.56, 0.23);
+  const slat = paint(0x6d4c30);
+  const blinds = paint(0xc8c6bd, 0.63);
+  const hardware = paint(0x92908a, 0.44, 0.62);
+  const leather = new THREE.MeshPhysicalMaterial({
+    color: 0xa2643f,
+    roughness: 0.65,
+    sheen: 0.18,
+    sheenRoughness: 0.82,
+    sheenColor: new THREE.Color(0x8d573b),
+    clearcoat: 0.13,
+    clearcoatRoughness: 0.69,
+  });
+  const stitch = paint(0x754228);
+  const ivory = paint(0xa9a092);
+  const matte = paint(0x6f6556);
+  const bookColors = [0x6f6661, 0x746d54, 0x57595b, 0xb0a18a, 0x393e3d, 0x87796b].map((color) =>
+    paint(color),
+  );
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0x514b44,
+    roughness: 0.26,
+    metalness: 0.28,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    envMapIntensity: 0.67,
+  });
+  const ember = new THREE.MeshBasicMaterial({ color: 0xffc28a, toneMapped: false });
+  const warmWhite = new THREE.MeshBasicMaterial({ color: 0xffe6c6, toneMapped: false });
+  const screen = new THREE.MeshPhysicalMaterial({
+    color: 0x17202b,
+    roughness: 0.38,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.25,
+  });
+
+  // Merge opaque mouldings and shelf contents by finish; leave glass panes separate for sorting.
+  const batches = new Map<THREE.Group, Map<THREE.Material, THREE.BufferGeometry[]>>();
+  function add(
+    group: THREE.Group,
+    mat: THREE.Material,
+    geom: THREE.BufferGeometry,
+    x: number,
+    y: number,
+    z: number,
+    angleX = 0,
+    angleY = 0,
+    angleZ = 0,
+    independent = false,
+  ) {
+    geom.rotateX(angleX).rotateY(angleY).rotateZ(angleZ).translate(x, y, z);
+    if (independent || mat.transparent) return emit(group, mat, geom);
+    // Normalize indexed primitives to the RoundedBoxGeometry attribute layout.
+    if (geom.index) {
+      const input = geom;
+      geom = input.toNonIndexed();
+      input.dispose();
+    }
+    const groupBatch = batches.get(group) ?? new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const matBatch = groupBatch.get(mat) ?? [];
+    matBatch.push(geom);
+    groupBatch.set(mat, matBatch);
+    batches.set(group, groupBatch);
+  }
+
+  function emit(group: THREE.Group, mat: THREE.Material, geom: THREE.BufferGeometry) {
+    const mesh = new THREE.Mesh(geom, mat);
+    const kind = group === furniture ? "furniture" : "office-reference-finish";
+    mesh.userData = { floor: 1, roomId: OFFICE, kind, officeReference: true };
+    mesh.name = `Кабинет · ${kind}`;
+    mesh.castShadow =
+      group === furniture && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial);
+    mesh.receiveShadow = !mat.transparent;
+    group.add(mesh);
+    return mesh;
+  }
+
+  function box(
+    group: THREE.Group,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    r = 0,
+    angleX = 0,
+  ) {
+    return add(
+      group,
+      mat,
+      r > 0 ? new RoundedBoxGeometry(w, h, d, 2, r) : new THREE.BoxGeometry(w, h, d),
+      x,
+      y,
+      z,
+      angleX,
+    );
+  }
+  function rod(
+    group: THREE.Group,
+    mat: THREE.Material,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+  ) {
+    const axis = b.clone().sub(a);
+    const geo = new THREE.CylinderGeometry(radius, radius, axis.length(), 8);
+    geo.applyQuaternion(
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize()),
+    );
+    const m = a.clone().lerp(b, 0.5);
+    add(group, mat, geo, m.x, m.y, m.z);
+  }
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+  const xFront = wardrobe.position[0] + wardrobe.size[2] / 2;
+  const xBack = wardrobe.position[0] - wardrobe.size[2] / 2;
+  const [bookcaseWidth] = wardrobe.size;
+  const zStart = wardrobe.position[1] - bookcaseWidth / 2;
+  const top = spec.parameters.groundHeight - 0.031;
+  const lower = 0.735;
+  const displayTop = top - 0.05;
+  const bayCount = 5;
+  const bay = bookcaseWidth / bayCount;
+  const pitchY = (displayTop - lower) / 5;
+  box(
+    furniture,
+    graphite,
+    (xFront + xBack) / 2,
+    top - 0.022,
+    wardrobe.position[1],
+    xFront - xBack,
+    0.044,
+    bookcaseWidth,
+  );
+  box(furniture, carcass, xBack + 0.028, top / 2, wardrobe.position[1], 0.045, top, bookcaseWidth);
+  box(furniture, black, xFront - 0.047, 0.038, wardrobe.position[1], 0.038, 0.076, bookcaseWidth);
+  for (let b = 0; b <= bayCount; b++) {
+    const z = THREE.MathUtils.clamp(zStart + b * bay, zStart + 0.01, zStart + bookcaseWidth - 0.01);
+    box(furniture, graphite, (xFront + xBack) / 2, top / 2, z, xFront - xBack, top, 0.02);
+  }
+
+  for (let b = 0; b < bayCount; b++) {
+    const z = zStart + (b + 0.5) * bay;
+    for (let d = 0; d < 2; d++) {
+      const height = (lower - 0.088) / 2;
+      const y = 0.088 + (d + 0.5) * height;
+      box(furniture, graphite, xFront - 0.014, y, z, 0.026, height - 0.006, bay - 0.013, 0.0025);
+      box(furniture, black, xFront, y + height / 2 - 0.027, z, 0.003, 0.01, 0.126);
+    }
+    for (const edge of [-1, 1]) {
+      box(
+        furniture,
+        black,
+        xFront - 0.012,
+        (lower + displayTop) / 2,
+        z + edge * (bay / 2 - 0.025),
+        0.027,
+        displayTop - lower,
+        0.021,
+      );
+    }
+    for (const y of [lower, displayTop])
+      box(furniture, black, xFront - 0.012, y, z, 0.028, 0.032, bay - 0.04);
+    box(
+      furniture,
+      glass,
+      xFront - 0.014,
+      (lower + displayTop) / 2,
+      z,
+      0.004,
+      displayTop - lower - 0.03,
+      bay - 0.062,
+    );
+
+    for (let s = 0; s < 5; s++) {
+      const y = lower + s * pitchY;
+      box(furniture, carcass, xBack + 0.258, y + 0.012, z, 0.465, 0.025, bay - 0.024);
+      box(furniture, ember, xFront - 0.132, y + pitchY - 0.022, z, 0.012, 0.005, bay - 0.068);
+      if ((s + b) % 4 === 2) {
+        const height = 0.16 + 0.018 * (b % 3);
+        const jar = [
+          v(0, 0, 0),
+          v(0.054, 0.003, 0),
+          v(0.068, height * 0.42, 0),
+          v(0.036, height * 0.67, 0),
+          v(0.02, height * 0.83, 0),
+          v(0.026, height, 0),
+          v(0.018, height, 0),
+          v(0, height * 0.91, 0),
+        ].map((p) => new THREE.Vector2(p.x, p.y));
+        add(
+          furniture,
+          (s + b) % 3 ? ivory : matte,
+          new THREE.LatheGeometry(jar, 20),
+          xFront - 0.218,
+          y + 0.025,
+          z,
+        );
+      } else if ((s + b) % 3 === 1) {
+        for (let j = 0; j < 4; j++) {
+          const yBook = y + 0.041 + j * 0.025;
+          box(
+            furniture,
+            bookColors[(j * 2 + b + s) % bookColors.length],
+            xFront - 0.225 + j * 0.005,
+            yBook,
+            z + j * 0.007,
+            0.19 - j * 0.009,
+            0.024,
+            0.28 - j * 0.013,
+            0.0025,
+          );
+          box(
+            furniture,
+            ivory,
+            xFront - 0.137 + j * 0.0005,
+            yBook,
+            z + j * 0.007,
+            0.006,
+            0.015,
+            0.26 - j * 0.013,
+          );
+        }
+      } else {
+        for (let j = 0; j < 7; j++) {
+          const zBook = z - 0.165 + j * 0.046;
+          const h = 0.118 + ((j * 11 + b * 13 + s * 17) % 7) * 0.019;
+          const xBook = xFront - 0.225 + ((j * 7) % 4) * 0.008;
+          box(
+            furniture,
+            bookColors[(j + b * 2 + s) % bookColors.length],
+            xBook,
+            y + 0.025 + h / 2,
+            zBook,
+            0.15,
+            h,
+            0.037,
+            0.002,
+          );
+          for (const stripe of [0.27, 0.78])
+            box(
+              furniture,
+              j % 3 ? matte : ivory,
+              xBook + 0.076,
+              y + 0.025 + h * stripe,
+              zBook,
+              0.0015,
+              0.007,
+              0.026,
+            );
+        }
+      }
+    }
+  }
+
+  const [dx, dz] = desk.position;
+  const [dw, dh, dd] = desk.size;
+  const deskFront = dz - dd / 2;
+  box(furniture, deskMat, dx, dh - 0.033, dz, dw, 0.066, dd, 0.006);
+  // Furniture-only, vented cover in front of F1-RAD04; the measured radiator is untouched.
+  const screenZ = dz + dd / 2 - 0.193;
+  const screenW = dw - 0.055;
+  for (const y of [0.105, 0.664])
+    box(furniture, carcass, dx, y, screenZ + 0.008, screenW, 0.036, 0.033);
+  const slatCount = Math.floor((dw - 0.055) / 0.026);
+  for (let j = 0; j < slatCount; j++) {
+    const x = dx + (j - (slatCount - 1) / 2) * 0.026;
+    box(furniture, slat, x, 0.387, screenZ, 0.02, 0.61, 0.034, 0.003);
+  }
+  box(furniture, black, dx, 0.035, screenZ, dw - 0.045, 0.06, 0.039);
+  box(furniture, ember, dx, dh - 0.067, screenZ - 0.027, dw - 0.071, 0.003, 0.012);
+
+  const monitorX = dx - 0.15;
+  const monitorZ = dz + 0.08;
+  box(furniture, black, monitorX, dh + 0.013, monitorZ, 0.28, 0.026, 0.19, 0.006);
+  box(furniture, black, monitorX, dh + 0.13, monitorZ + 0.029, 0.063, 0.24, 0.045, 0.004);
+  box(furniture, black, monitorX, dh + 0.302, monitorZ, 0.621, 0.347, 0.039, 0.012);
+  box(furniture, screen, monitorX, dh + 0.303, monitorZ - 0.022, 0.592, 0.317, 0.003);
+  const keyX = monitorX + 0.023;
+  const keyZ = deskFront + 0.119;
+  box(furniture, black, keyX + 0.047, dh + 0.003, keyZ + 0.006, 0.63, 0.006, 0.205);
+  box(furniture, ivory, keyX, dh + 0.011, keyZ, 0.408, 0.014, 0.124, 0.006);
+  for (let row = 0; row < 5; row++)
+    for (let col = 0; col < 15; col++)
+      box(
+        furniture,
+        matte,
+        keyX + (col - 7) * 0.024,
+        dh + 0.019,
+        keyZ + (row - 2) * 0.02,
+        0.0195,
+        0.004,
+        0.015,
+      );
+  box(furniture, ivory, keyX + 0.294, dh + 0.019, keyZ + 0.003, 0.062, 0.025, 0.103, 0.012);
+
+  const pcX = dx + dw / 2 - 0.2;
+  const pcZ = dz + 0.026;
+  box(furniture, ivory, pcX, dh + 0.193, pcZ + 0.133, 0.228, 0.382, 0.042, 0.008);
+  for (const offset of [-0.111, 0.111])
+    box(furniture, ivory, pcX + offset, dh + 0.193, pcZ, 0.017, 0.388, 0.283, 0.004);
+  for (const y of [dh + 0.018, dh + 0.374])
+    box(furniture, ivory, pcX, y, pcZ, 0.237, 0.028, 0.292, 0.008);
+  const fanGlow = new THREE.MeshBasicMaterial({ color: 0xe7d9d4 });
+  for (let j = 0; j < 3; j++) {
+    const y = dh + 0.081 + j * 0.112;
+    add(
+      furniture,
+      black,
+      new THREE.CylinderGeometry(0.051, 0.051, 0.012, 22),
+      pcX,
+      y,
+      pcZ - 0.082,
+      Math.PI / 2,
+    );
+    add(furniture, fanGlow, new THREE.TorusGeometry(0.044, 0.003, 6, 24), pcX, y, pcZ - 0.09);
+  }
+  box(furniture, glass, pcX, dh + 0.193, pcZ - 0.146, 0.214, 0.332, 0.005);
+  const lampX = dx - dw / 2 + 0.17;
+  const lampZ = dz + 0.078;
+  add(
+    furniture,
+    black,
+    new THREE.CylinderGeometry(0.059, 0.063, 0.012, 24),
+    lampX,
+    dh + 0.008,
+    lampZ,
+  );
+  rod(furniture, black, v(lampX, dh + 0.014, lampZ), v(lampX, dh + 0.374, lampZ), 0.006);
+  rod(
+    furniture,
+    black,
+    v(lampX, dh + 0.374, lampZ),
+    v(lampX + 0.125, dh + 0.374, lampZ - 0.043),
+    0.005,
+  );
+  add(
+    furniture,
+    black,
+    new THREE.CylinderGeometry(0.038, 0.055, 0.036, 20),
+    lampX + 0.135,
+    dh + 0.367,
+    lampZ - 0.046,
+  );
+
+  const [cx, cz] = chair.position;
+  const [cw, ch, cd] = chair.size;
+  const seatY = 0.457;
+  box(furniture, black, cx, seatY - 0.044, cz, cw * 0.81, 0.038, cd * 0.81, 0.011);
+  box(furniture, leather, cx, seatY, cz + 0.03, cw * 0.83, 0.093, cd * 0.86, 0.038);
+  box(
+    furniture,
+    leather,
+    cx,
+    (ch + seatY) / 2 + 0.006,
+    cz - cd * 0.368,
+    cw * 0.81,
+    ch - seatY,
+    0.113,
+    0.04,
+    -0.19,
+  );
+  for (const sx of [-1, 1]) {
+    const x = cx + sx * cw * 0.452;
+    const points = [
+      v(x, 0.444, cz + 0.132),
+      v(x, 0.622, cz + 0.127),
+      v(x, 0.654, cz + 0.085),
+      v(x, 0.654, cz - 0.173),
+      v(x, 0.606, cz - 0.213),
+    ];
+    add(
+      furniture,
+      black,
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3(points, false, "centripetal"),
+        16,
+        0.009,
+        7,
+        false,
+      ),
+      0,
+      0,
+      0,
+    );
+    rod(
+      furniture,
+      stitch,
+      v(cx + sx * cw * 0.272, seatY + 0.044, cz - 0.118),
+      v(cx + sx * cw * 0.272, seatY + 0.044, cz + 0.205),
+      0.0018,
+    );
+    rod(
+      furniture,
+      stitch,
+      v(cx + sx * cw * 0.268, 0.564, cz - cd * 0.255),
+      v(cx + sx * cw * 0.268, 0.895, cz - cd * 0.366),
+      0.0017,
+    );
+  }
+  add(furniture, hardware, new THREE.CylinderGeometry(0.023, 0.025, 0.315, 14), cx, 0.242, cz);
+  add(furniture, black, new THREE.CylinderGeometry(0.04, 0.046, 0.123, 14), cx, 0.155, cz);
+  for (let j = 0; j < 5; j++) {
+    const a = (j * Math.PI * 2) / 5;
+    const x = cx + Math.cos(a) * cw * 0.427;
+    const z = cz + Math.sin(a) * cd * 0.427;
+    rod(furniture, black, v(cx, 0.11, cz), v(x, 0.059, z), 0.017);
+    add(
+      furniture,
+      black,
+      new THREE.CylinderGeometry(0.023, 0.023, 0.035, 12),
+      x,
+      0.035,
+      z,
+      0,
+      0,
+      Math.PI / 2,
+    );
+  }
+
+  const rug = paint(0x38312a, 0.96);
+  const rugRadius = Math.min(0.67, deskFront - cz - 0.031, 3.075 - cx - 0.02);
+  add(furniture, rug, new THREE.CylinderGeometry(rugRadius, rugRadius, 0.014, 88), cx, 0.009, cz);
+  for (let j = 1; j <= 22; j++) {
+    const fiber = j % 3 === 0 ? carcass : rug;
+    add(
+      furniture,
+      fiber,
+      new THREE.TorusGeometry((rugRadius * j) / 22 - 0.004, 0.0031, 4, 88),
+      cx,
+      0.016,
+      cz,
+      -Math.PI / 2,
+    );
+  }
+
+  const [left, right] = [wall.a[0] + window.start, wall.a[0] + window.start + window.width];
+  const windowFace = wall.a[1] - wall.t / 2;
+  const headY = window.sill + window.height - 0.041;
+  const blindW = right - left - 0.071;
+  const blindX = (left + right) / 2;
+  box(finishes, blinds, blindX, headY, windowFace + 0.017, blindW, 0.048, 0.068, 0.005);
+  for (let j = 1; j <= 23; j++)
+    box(
+      finishes,
+      blinds,
+      blindX,
+      headY - 0.028 - j * 0.039,
+      windowFace + 0.014,
+      blindW - 0.008,
+      0.006,
+      0.052,
+      0,
+      0.26,
+    );
+  box(finishes, blinds, blindX, headY - 0.944, windowFace + 0.009, blindW, 0.029, 0.058, 0.004);
+  for (const x of [blindX, left + 0.16, right - 0.16])
+    rod(
+      finishes,
+      blinds,
+      v(x, headY - 0.02, windowFace - 0.01),
+      v(x, headY - 0.94, windowFace - 0.01),
+      0.0018,
+    );
+
+  const north = spec.walls.find((w) => w.id === "F1-W15");
+  if (north) {
+    const navy = paint(0x29354a, 0.91);
+    const a = north.a[0];
+    const b = north.b[0];
+    accent = add(
+      finishes,
+      navy,
+      new THREE.PlaneGeometry(b - a - 0.004, spec.parameters.groundHeight - 0.004),
+      (a + b) / 2,
+      spec.parameters.groundHeight / 2,
+      north.a[1] + north.t / 2 + 0.002,
+      0,
+      0,
+      0,
+      true,
+    );
+    if (accent) configureHouseMaterial(accent, OFFICE, "plaster");
+  }
+
+  const lampY = spec.parameters.groundHeight - 0.085;
+  for (const [x, z] of [
+    [0.98, 7.61],
+    [2.41, 8.53],
+    [1.5, 9.21],
+  ]) {
+    add(finishes, black, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 24), x, lampY, z);
+    add(
+      finishes,
+      warmWhite,
+      new THREE.CylinderGeometry(0.031, 0.031, 0.004, 18),
+      x,
+      lampY - 0.079,
+      z,
+    );
+  }
+  function ambientAccent(x: number, y: number, z: number, intensity: number, reach: number) {
+    const light = new THREE.PointLight(0xffc081, intensity, reach, 2);
+    light.position.set(x, y, z);
+    lights.add(light);
+  }
+  ambientAccent(xFront - 0.08, 1.26, wardrobe.position[1] - 0.65, 1.25, 0.95);
+  ambientAccent(xFront - 0.08, 2.12, wardrobe.position[1] + 0.52, 1.6, 1.02);
+  ambientAccent(dx, dh - 0.111, screenZ - 0.08, 1.55, 1.1);
+  const spot = new THREE.SpotLight(0xffdec5, 14, 3.1, Math.PI / 4, 0.82, 2);
+  spot.position.set(1.47, lampY - 0.1, 8.7);
+  spot.target.position.set(1.3, 0.0, 8.76);
+  lights.add(spot, spot.target);
+
+  for (const [group, byMaterial] of batches)
+    for (const [material, geometries] of byMaterial) {
+      const merged = mergeGeometries(geometries);
+      if (!merged) {
+        for (const geometry of geometries) emit(group, material, geometry);
+        continue;
+      }
+      emit(group, material, merged);
+      for (const geometry of geometries) geometry.dispose();
+    }
+  for (const item of [wardrobe, desk, chair]) replacedIds.add(item.id);
+  return { furniture, finishes, lights, replacedIds, accent };
+}

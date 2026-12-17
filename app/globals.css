@@ -1914,3 +1914,25 @@ p {
     padding-inline: 8px;
   }
 }
+
+.bedroom-shots select {
+  max-width: 130px;
+  min-height: 34px;
+  border: 0;
+  border-radius: 6px;
+  padding-inline: 5px;
+  background: #e6ecdb;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+}
+
+@media (max-width: 760px) {
+  .bedroom-shots {
+    max-width: calc(100% - 65px);
+    flex-wrap: wrap;
+  }
+  .bedroom-shots select {
+    min-height: 36px;
+  }
+}
