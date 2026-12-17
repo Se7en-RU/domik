@@ -7,6 +7,8 @@ import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createWalkthrough } from "./walkthrough";
 import { createInteriorScene } from "./interior-scene";
+import { createDaylight } from "./daylight";
+import { createOutdoorGround } from "./outdoor";
 import { DesignPanel } from "./design-panel";
 import {
   DESIGN_STORAGE_KEY,
@@ -905,33 +907,9 @@ function Scene({
     renderer.setClearColor(0xe9eef2);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.3;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xf5fbff, 0x79909f, 2.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 3.3);
-    sun.position.set(-6, 18, 9);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(fineInput ? 2048 : 1024, fineInput ? 2048 : 1024);
-    Object.assign(sun.shadow.camera, {
-      left: -16,
-      right: 16,
-      top: 16,
-      bottom: -16,
-      near: 0.5,
-      far: 60,
-    });
-    sun.shadow.normalBias = 0.045;
-    scene.add(sun);
-    const indoor = new THREE.PointLight(0xfff1de, 5, 6, 2);
-    indoor.visible = false;
-    scene.add(indoor);
-    const fill = new THREE.DirectionalLight(0xc9e4ff, 1.5);
-    fill.position.set(14, 9, -8);
-    scene.add(fill);
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 150);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -940,27 +918,19 @@ function Scene({
     controls.minDistance = 2;
     controls.maxDistance = 110;
     controls.screenSpacePanning = true;
-    const { root, floors } = buildHouse(spec);
+    const { root, floors, materials } = buildHouse(spec);
     scene.add(root);
-    const grid = new THREE.GridHelper(32, 32, 0xb7c5cf, 0xd1dbe1);
-    const groundY = Math.min(
-      -spec.parameters.slabThickness,
-      spec.garage.floorOffset - spec.garage.slabThickness,
-    );
     const modelBounds = new THREE.Box3().setFromObject(root);
     const modelCenter = modelBounds.getCenter(new THREE.Vector3());
-    grid.position.set(modelCenter.x, groundY - 0.02, modelCenter.z);
+    const daylight = createDaylight(scene, renderer, modelBounds, fineInput ? "high" : "balanced");
+    const horizonFog = new THREE.Fog(0xc3d0da, 36, 82);
+    const lawn = createOutdoorGround(modelBounds, { dense: fineInput });
+    scene.add(lawn);
+    const grid = new THREE.GridHelper(32, 32, 0xb7c5cf, 0xd1dbe1);
+    grid.position.set(modelCenter.x, modelBounds.min.y - 0.02, modelCenter.z);
     (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.6;
+    (grid.material as THREE.Material).opacity = 0.48;
     scene.add(grid);
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.ShadowMaterial({ opacity: 0.1 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = groundY - 0.03;
-    ground.receiveShadow = true;
-    scene.add(ground);
     const labelNodes = spec.rooms.map((r) => {
       const div = document.createElement("button");
       div.type = "button";
@@ -977,6 +947,8 @@ function Scene({
     root.traverse((o: any) => {
       if (o.isMesh) {
         if (o.userData.kind === "room") rooms.push(o);
+        // Glazing should admit sunlight; opaque frames still project shadows.
+        if (o.userData.kind === "window" && o.name === o.userData.openingId) o.castShadow = false;
         o.material = o.material.clone();
         o.userData.baseColor = o.material.color?.clone();
       }
@@ -989,6 +961,9 @@ function Scene({
     let lastVisibility: object | undefined;
     let needsAppearance = true;
     const labelPoint = new THREE.Vector3();
+    const lastCameraPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const lastCameraRotation = new THREE.Quaternion();
+    let needsDraw = true;
     const lowerCut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
     const upperCut = lowerCut.clone();
     const lowerPlanes = [lowerCut],
@@ -1010,6 +985,7 @@ function Scene({
         o.material?.dispose();
       });
       measureGroup.clear();
+      needsDraw = true;
       latest.current.onMeasure("");
     };
     const pick = (event: PointerEvent) => {
@@ -1059,6 +1035,7 @@ function Scene({
       dot.position.copy(points.at(-1)!);
       dot.renderOrder = 20;
       measureGroup.add(dot);
+      needsDraw = true;
       if (points.length === 2) {
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(points),
@@ -1181,6 +1158,7 @@ function Scene({
         h = el.clientHeight;
       if (!w || !h) return;
       renderer.setSize(w, h);
+      needsDraw = true;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       // Mobile browser chrome and panels can resize the viewport mid-gesture.
@@ -1215,7 +1193,6 @@ function Scene({
         });
         needsAppearance = true;
       }
-      root.updateMatrixWorld(true);
       if (walking !== isWalk) {
         walking = isWalk;
         stopCameraTransition();
@@ -1228,14 +1205,15 @@ function Scene({
         if (isWalk) focus(initialRoom);
         else home();
       }
-      grid.visible = !isWalk;
+      const isPlan = s.view === "plan";
+      grid.visible = isPlan;
+      lawn.visible = !isPlan;
+      daylight.setPlanMode(isPlan);
+      scene.fog = isPlan ? null : horizonFog;
       lowerCut.constant = 1.15;
       upperCut.constant = floors[2].position.y + 1.15;
-      indoor.visible = isWalk;
       if (isWalk) {
         walk.update();
-        indoor.position.copy(camera.position);
-        indoor.position.y += 0.18;
       } else {
         if (desiredPos && desiredTarget) {
           camera.position.lerp(desiredPos, 0.15);
@@ -1250,6 +1228,8 @@ function Scene({
       if (needsAppearance || lastVisibility !== s) {
         needsAppearance = false;
         lastVisibility = s;
+        daylight.invalidateShadows();
+        needsDraw = true;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
           const onFloor =
@@ -1273,13 +1253,20 @@ function Scene({
                       : true);
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+          // Atmospheric haze softens the distant lawn, not the house during a tall mobile orbit.
+          if (mat.fog) {
+            mat.fog = false;
+            mat.needsUpdate = true;
+          }
           mat.clippingPlanes =
             !isWalk && s.cut && ["wall", "window", "stair-wall", "electrical"].includes(k)
               ? o.userData.floor === 2 || (k === "stair-wall" && floor === "2")
                 ? upperPlanes
                 : lowerPlanes
               : noPlanes;
+          mat.clipShadows = mat.clippingPlanes.length > 0;
           if (k === "ceiling") {
+            o.castShadow = isWalk;
             mat.transparent = !isWalk;
             mat.opacity = isWalk ? 1 : 0.4;
             mat.depthWrite = isWalk;
@@ -1295,6 +1282,15 @@ function Scene({
           }
         }
       }
+      if (
+        !needsDraw &&
+        camera.position.equals(lastCameraPosition) &&
+        camera.quaternion.equals(lastCameraRotation)
+      )
+        return;
+      needsDraw = false;
+      lastCameraPosition.copy(camera.position);
+      lastCameraRotation.copy(camera.quaternion);
       renderer.render(scene, camera);
       for (const { r, div } of labelNodes) {
         const visible = !isWalk && s.labels && (s.floor === "all" || String(r.floor) === s.floor);
@@ -1319,6 +1315,17 @@ function Scene({
       controls.dispose();
       walk.dispose();
       interior.dispose();
+      daylight.dispose();
+      const outdoorTextures = new Set<THREE.Texture>();
+      lawn.traverse((object) => {
+        if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) {
+          if (object.material.map) outdoorTextures.add(object.material.map);
+          if (object.material.bumpMap) outdoorTextures.add(object.material.bumpMap);
+          if (object.material.normalMap) outdoorTextures.add(object.material.normalMap);
+          if (object.material.roughnessMap) outdoorTextures.add(object.material.roughnessMap);
+        }
+      });
+      outdoorTextures.forEach((texture) => texture.dispose());
       scene.traverse((o: any) => {
         o.geometry?.dispose();
         if (o.material)
@@ -1326,6 +1333,7 @@ function Scene({
             ? o.material.forEach((m: any) => m.dispose())
             : o.material.dispose();
       });
+      for (const material of Object.values(materials)) (material as THREE.Material).dispose();
       renderer.dispose();
       renderer.domElement.remove();
       labelNodes.forEach((x) => x.div.remove());
