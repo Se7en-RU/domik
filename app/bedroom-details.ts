@@ -6,7 +6,10 @@ import { upperHeightAt } from "../lib/model.mjs";
 type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
 const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as const;
 
-export function createBedroomDetails(spec: typeof originalSpec): {
+export function createBedroomDetails(
+  spec: typeof originalSpec,
+  full: boolean,
+): {
   group: THREE.Group;
   lights: THREE.Group;
 } {
@@ -170,7 +173,7 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     fabric: THREE.Material,
     phase = 0,
   ) {
-    const cols = 42,
+    const cols = 68,
       rows = 9;
     const positions: number[] = [];
     const indices: number[] = [];
@@ -365,9 +368,43 @@ export function createBedroomDetails(spec: typeof originalSpec): {
       );
     }
   }
-  // Omnidirectional room fill avoids bright cones on the bed and TV wall.
-  // Gentle local sources near each actual fixture create a warm edge wash
-  // with the short reach that a compact sconce or cabinet strip would have.
+  // Broad task light and soft backlighting use the fixture anchors above.
+  function area(
+    color: number,
+    power: number,
+    w: number,
+    h: number,
+    at: THREE.Vector3,
+    target: THREE.Vector3,
+  ) {
+    const light = new THREE.RectAreaLight(color, power, w, h);
+    light.position.copy(at);
+    light.lookAt(target);
+    lights.add(light);
+  }
+  const centre = (windowL + windowR) / 2;
+  area(
+    0xffbd77,
+    17,
+    window.width + 0.1,
+    0.08,
+    new THREE.Vector3(centre, curtainTop - 0.03, northFace + 0.34),
+    new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
+  );
+  for (const z of wallSconceZ) {
+    if (!full) {
+      point("F2-BED · бра", eastFace - 0.32, 1.39, z, 0xffc283, 0.73, 1.28);
+      continue;
+    }
+    area(
+      0xffc182,
+      18,
+      0.096,
+      0.46,
+      new THREE.Vector3(eastFace - 0.24, 1.39, z),
+      new THREE.Vector3(eastFace, 1.39, z),
+    );
+  }
   function point(
     name: string,
     x: number,
@@ -383,10 +420,7 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     light.castShadow = false;
     lights.add(light);
   }
-  point("F2-BED · рассеянный свет треков", 7.08, 2.48, 2.08, 0xfff0de, 6.4, 5);
-  wallSconceZ.forEach((z, i) =>
-    point(`F2-BED · локальное сияние бра ${i + 1}`, eastFace - 0.38, 1.49, z, 0xffe0bb, 0.38, 1.25),
-  );
+  point("F2-BED · рассеянный свет треков", 7.08, 2.15, 2.08, 0xffedda, 1.95, 4);
   point("F2-BED · подсветка под ТВ", westFace + 0.38, 1.05, tvZ - 0.42, 0xffdfb8, 0.22, 1.05);
   point("F2-BED · подсветка над ТВ", westFace + 0.36, 1.9, tvZ + 0.42, 0xffdfb8, 0.25, 1.08);
   return { group, lights };

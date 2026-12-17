@@ -2,12 +2,12 @@ import * as THREE from "three";
 
 export type ArchitecturalFinish = "oak" | "tile" | "concrete" | "plaster" | "cloth" | "joinery";
 const roughness: Record<ArchitecturalFinish, number> = {
-  oak: 0.59,
+  oak: 0.67,
   tile: 0.41,
   concrete: 0.89,
   plaster: 0.91,
   cloth: 0.89,
-  joinery: 0.53,
+  joinery: 0.68,
 };
 const configured = new WeakMap<THREE.MeshStandardMaterial, ArchitecturalFinish>();
 
@@ -60,6 +60,7 @@ function retainMicroAtlas(material: THREE.Material) {
     texture.magFilter = THREE.LinearFilter;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
+    texture.anisotropy = 4;
     texture.needsUpdate = true;
     microAtlas = { texture, refs: 0 };
   }
@@ -132,7 +133,7 @@ const pattern: Record<ArchitecturalFinish, string> = {
     float grain = domikFilteredNoise(vec2(path, p.y * 2.0)) - 0.5;
     float pores = texture2D(uDomikMicro, vec2(p.x * 4.7 + flow * 0.05, p.y * 0.34)).b - 0.5;
     float rays = domikFilteredNoise(vec2(p.x * 14.0, p.y * 39.0)) - 0.5;
-    domikAlbedo = 1.0 + (flow - 0.5) * 0.21 + grain * 0.16 + pores * 0.08 + rays * 0.045;
+    domikAlbedo = 1.0 + (flow - 0.5) * 0.21 + grain * 0.24 + pores * 0.11 + rays * 0.045;
     domikHeight = grain * 0.00075 + pores * 0.00028;
     domikRough = grain * 0.09 + pores * 0.18;
     domikCoatRough = pores * 0.13;
@@ -232,7 +233,7 @@ export function configureHouseMaterial(
   material.ior = finish === "tile" ? 1.52 : 1.46;
   material.specularIntensity = finish === "plaster" || finish === "concrete" ? 0.52 : 0.83;
   if (finish === "cloth") {
-    material.sheen = 0.47;
+    material.sheen = 0.24;
     material.sheenRoughness = 0.93;
     material.sheenColor.setRGB(0.83, 0.83, 0.83);
   }
@@ -242,7 +243,7 @@ export function configureHouseMaterial(
     material.clearcoat = isBath ? 0.65 : 0.29;
     material.clearcoatRoughness = isBath ? 0.23 : 0.4;
   } else if (finish === "oak" || finish === "joinery") {
-    material.clearcoat = finish === "oak" ? 0.25 : 0.3;
+    material.clearcoat = finish === "oak" ? 0.15 : 0.1;
     material.clearcoatRoughness = finish === "oak" ? 0.43 : 0.37;
   }
   material.customProgramCacheKey = () => `domik-arch-r180-v3-${finish}`;

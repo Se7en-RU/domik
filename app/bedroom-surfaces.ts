@@ -116,9 +116,9 @@ function oakTextures() {
       const joinDark = 12 * joint + 3 * bevel;
       color.set(
         [
-          196 + boardColor + warm * 0.35 + grain - joinDark,
-          164 + boardColor * 0.8 + grain - joinDark,
-          126 + boardColor * 0.67 - warm * 0.73 + grain * 0.8 - joinDark * 0.82,
+          195 + boardColor * 1.28 + warm * 0.35 + grain * 1.22 - joinDark,
+          154 + boardColor + grain * 1.22 - joinDark,
+          108 + boardColor * 0.85 - warm * 0.73 + grain - joinDark * 0.82,
           255,
         ],
         offset,
@@ -243,7 +243,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         ...maps,
         color: 0xffffff,
         metalness: 0,
-        roughness: 0.94,
+        roughness: 0.86,
         normalScale: new THREE.Vector2(0.58, 0.58),
         side: THREE.DoubleSide,
       });
@@ -263,7 +263,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       }
       source = new THREE.MeshStandardMaterial({
         ...plaster,
-        color: finish === "olive" ? 0x818368 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
+        color: finish === "olive" ? 0x777c5c : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
         roughness: 0.98,
         normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.12 : 0.36),
         side: THREE.DoubleSide,

@@ -40,7 +40,7 @@ const fragmentShader = /* glsl */ `
 // Low-frequency HDR radiance, not a second sun. A broad sky glow produces
 // area-sized reflections on glazing, satin paint and tile, while the actual
 // directional light remains the sole source of mapped outdoor shadows.
-function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3) {
+function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, indoor = false) {
   if (!renderer.extensions.has("EXT_color_buffer_float")) return undefined;
   const w = 256,
     h = 128;
@@ -58,7 +58,30 @@ function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3) 
     for (let x = 0; x < w; x++) {
       const longitude = ((x + 0.5) / w - 0.5) * Math.PI * 2;
       position.set(Math.cos(longitude) * radial, elevation, Math.sin(longitude) * radial);
-      if (elevation > 0) {
+      if (indoor) {
+        // Pre-filtered interior radiance: warm oak below, pale ceiling,
+        // a broad vertical skylight lobe around -Z. Rotate once per room.
+        const vertical = THREE.MathUtils.smoothstep(elevation, -0.6, 0.4);
+        color.setRGB(0.22 + 0.09 * vertical, 0.145 + 0.15 * vertical, 0.087 + 0.19 * vertical);
+        const facing = Math.max(0, -position.z);
+        const pane =
+          (1 -
+            THREE.MathUtils.smoothstep(
+              Math.abs(position.x),
+              0.26 * facing,
+              0.39 * facing + 0.001,
+            )) *
+          (1 -
+            THREE.MathUtils.smoothstep(
+              Math.abs(elevation - 0.06),
+              0.39 * facing,
+              0.52 * facing + 0.001,
+            )) *
+          (Math.abs(position.x) < 0.015 ? 0.18 : 1);
+        color.r += pane * 4.4;
+        color.g += pane * 4.8;
+        color.b += pane * 5.2;
+      } else if (elevation > 0) {
         color.copy(horizon).lerp(sky, Math.pow(elevation, 0.48));
         const glow = Math.pow(Math.max(0, position.dot(sun)), 17) * 0.72;
         color.r += aureole.r * glow;
@@ -100,11 +123,12 @@ export function createDaylight(
     type: renderer.shadowMap.type,
     autoUpdate: renderer.shadowMap.autoUpdate,
     exposure: renderer.toneMappingExposure,
+    rotation: scene.environmentRotation.y,
     environment: scene.environment,
     environmentIntensity: scene.environmentIntensity,
   };
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMappingExposure = 1.02;
@@ -113,8 +137,11 @@ export function createDaylight(
   // retain cool skylight instead of receiving equally bright direct light.
   const direction = new THREE.Vector3(-0.49, 0.62, -0.61).normalize();
   let environment: THREE.WebGLRenderTarget | undefined;
+  let interior: THREE.WebGLRenderTarget | undefined;
+  let useInterior = false;
   try {
     environment = daylightEnvironment(renderer, direction);
+    if (quality === "high") interior = daylightEnvironment(renderer, direction, true);
   } catch (error) {
     console.warn("Daylight environment not available", error);
   }
@@ -146,9 +173,9 @@ export function createDaylight(
   sun.target.position.copy(target);
   const resolution = quality === "high" ? 2048 : quality === "low" ? 1024 : 1536;
   sun.shadow.mapSize.set(resolution, resolution);
-  // Keep the penumbra width roughly constant between map sizes. One baked
-  // directional shadow atlas; no additional shadow maps or per-frame updates.
-  sun.shadow.radius = resolution / 660;
+  // Switching the active window must not invalidate the sun atlas.
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
   sun.shadow.bias = -0.00015;
   sun.shadow.normalBias = 0.019;
 
@@ -186,23 +213,35 @@ export function createDaylight(
   scene.add(sky, sun, sun.target, skyFill, ambient);
   return {
     sun,
+    setAperture(pane?: { nx: number; nz: number }) {
+      useInterior = !!pane && !!interior;
+      scene.environmentRotation.y = pane && useInterior ? Math.atan2(pane.nx, pane.nz) : 0;
+    },
     setView(plan: boolean, inside: boolean) {
       sky.visible = !plan;
       // The global environment supplies material response, not unshadowed
       // full-intensity skylight through roofs. Windows light enclosed rooms.
-      scene.environment = plan ? prior.environment : (environment?.texture ?? prior.environment);
+      const lit = inside && useInterior;
+      scene.environment = plan
+        ? prior.environment
+        : lit
+          ? interior!.texture
+          : (environment?.texture ?? prior.environment);
       scene.environmentIntensity =
-        plan || !environment ? prior.environmentIntensity : inside ? 0.27 : 0.55;
-      skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.4 : 0.53;
-      ambient.intensity = inside ? 0.11 : 0.095;
+        plan || !environment ? prior.environmentIntensity : lit ? 0.35 : inside ? 0.21 : 0.55;
+      skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.26 : 0.53;
+      ambient.intensity = inside ? 0.105 : 0.095;
     },
-    invalidateShadows() {
+    invalidateShadows(geometryChanged = true) {
+      if (geometryChanged) sun.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
     },
     dispose() {
       scene.remove(sky, sun, sun.target, skyFill, ambient);
+      scene.environmentRotation.y = prior.rotation;
       scene.environment = prior.environment;
       scene.environmentIntensity = prior.environmentIntensity;
+      interior?.dispose();
       environment?.dispose();
       skyGeometry.dispose();
       skyMaterial.dispose();
