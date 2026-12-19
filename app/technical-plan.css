@@ -1,0 +1,239 @@
+.technical-plan {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  color: #233844;
+  background: #edf2f4;
+  container-type: inline-size;
+}
+
+.technical-plan-inner {
+  padding: clamp(4.5rem, 11vw, 5rem) clamp(0.7rem, 2.5vw, 1.65rem) 2rem;
+  max-width: 43rem;
+  margin: 0 auto;
+}
+
+.technical-plan h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+.technical-plan-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.7rem;
+}
+
+.technical-plan-heading p {
+  margin: 0.23rem 0 0;
+  font-size: 0.77rem;
+  color: #435b69;
+}
+
+.technical-floor-select {
+  display: inline-flex;
+  gap: 0.18rem;
+  padding: 0.23rem;
+  border: 1px solid #c5d5dc;
+  background: #f7fafb;
+  border-radius: 0.62rem;
+}
+
+.technical-floor-select button {
+  min-height: 2.45rem;
+  min-width: 5.4rem;
+  padding: 0.31rem 0.64rem;
+  border-radius: 0.42rem;
+  color: #294858;
+  font: inherit;
+  font-size: 0.87rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.technical-floor-select button[aria-pressed="true"] {
+  background: #254657;
+  color: #fff;
+}
+
+.technical-floor-select button:focus-visible {
+  outline: 2px solid #007898;
+  outline-offset: 2px;
+}
+
+@container (max-width: 25rem) {
+  .technical-floor-select {
+    display: flex;
+    width: 100%;
+  }
+
+  .technical-floor-select button {
+    flex: 1;
+    min-height: 2.75rem;
+  }
+}
+
+.technical-plan-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1rem;
+  row-gap: 0.38rem;
+  padding: 0;
+  margin: 0 0 0.85rem;
+  color: #435b69;
+  font-size: 0.74rem;
+}
+
+.technical-plan-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.technical-plan-legend span {
+  display: inline-block;
+  width: 0.88rem;
+  flex: none;
+}
+
+.technical-legend-wall {
+  height: 0.3rem;
+  background: #344756;
+}
+
+.technical-legend-window {
+  height: 0.24rem;
+  border-top: 1px solid #477995;
+  border-bottom: 1px solid #477995;
+  background: #d7ecf6;
+}
+
+.technical-legend-door {
+  border-top: 1px dashed #647781;
+}
+
+.technical-plan-sheet {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid #cad6db;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: #fff;
+}
+
+.technical-plan-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: system-ui, sans-serif;
+}
+
+.technical-room {
+  fill: #f7fafb;
+}
+
+.technical-wall {
+  fill: #344756;
+}
+
+.technical-window {
+  fill: #d7ecf6;
+  stroke: #477995;
+  stroke-width: 0.024;
+}
+
+.technical-door,
+.technical-gate {
+  stroke: #647781;
+  stroke-width: 0.032;
+  stroke-dasharray: 0.098 0.059;
+}
+
+.technical-gate {
+  stroke-width: 0.051;
+  stroke-dasharray: 0.13 0.075;
+}
+
+.technical-stairs {
+  fill: none;
+  stroke: #6b828e;
+  stroke-width: 0.022;
+}
+
+.technical-stair-base {
+  fill: #edf2f4;
+}
+
+.technical-stair-obscured {
+  stroke: #879ca6;
+  stroke-dasharray: 0.085 0.058;
+}
+
+.technical-stair-arrow {
+  stroke: #304c5d;
+  stroke-linejoin: round;
+  stroke-width: 0.035;
+}
+
+.technical-room-label,
+.technical-scale text {
+  dominant-baseline: middle;
+  fill: #263d4c;
+}
+
+.technical-room-label {
+  text-anchor: middle;
+  font-weight: 660;
+  stroke: #f7fafb;
+  stroke-width: 0.062;
+  paint-order: stroke fill;
+}
+
+.technical-scale path {
+  fill: none;
+  stroke: #46606e;
+  stroke-width: 0.026;
+}
+
+.technical-dimension {
+  color: #516975;
+}
+
+.technical-dimension-overall {
+  color: #223f50;
+  font-weight: 710;
+}
+
+.technical-dimension-opening {
+  color: #245c76;
+}
+
+.technical-dimension path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.033;
+}
+
+.technical-dimension path.technical-extension {
+  opacity: 0.47;
+}
+
+.technical-dimension text {
+  text-anchor: middle;
+  dominant-baseline: middle;
+  font-variant-numeric: tabular-nums;
+  fill: currentColor;
+  stroke: #fff;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+}
+
+.technical-dimension-room text {
+  stroke: #f7fafb;
+}

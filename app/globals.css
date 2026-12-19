@@ -1936,3 +1936,36 @@ p {
     min-height: 36px;
   }
 }
+
+.electrical-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #cfdae3;
+  border-radius: 8px;
+  background: #f9fcfd;
+  color: #53636b;
+  font-size: 13px;
+}
+.electrical-toggle.active {
+  border-color: #bacfd9;
+  background: #e8f1f5;
+  color: #234b60;
+}
+.technical-plan-mode .viewport-top {
+  z-index: 1;
+}
+@media (max-width: 760px) {
+  .electrical-toggle {
+    min-width: 36px;
+    min-height: 38px;
+    padding: 5px;
+  }
+  .electrical-toggle span {
+    display: none;
+  }
+}
