@@ -22,6 +22,11 @@ import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
 import { createOfficeReference } from "./office-reference";
 import { createGarageReference, createGarageWallFinish } from "./garage-reference";
+import { addAsBuiltElectrical, electricalLayerVisible } from "./as-built-electrical.mjs";
+import { applyAsBuiltWindows } from "./as-built-windows.mjs";
+import { createAsBuiltBoiler } from "./as-built-boiler.mjs";
+import { createAsBuiltStairLights } from "./as-built-stair-lights.mjs";
+import { TechnicalPlan } from "./technical-plan";
 import { DesignPanel } from "./design-panel";
 import {
   DESIGN_STORAGE_KEY,
@@ -70,6 +75,7 @@ import {
   Footprints,
   Scan,
   Paintbrush,
+  Zap,
   Sun,
 } from "lucide-react";
 type Floor = "all" | "1" | "2";
@@ -79,6 +85,7 @@ const BEDROOM = "F2-BED";
 const referenceViews = {
   "F1-KITCHEN": { label: "Кухня", from: [4.23, 2.48], toward: [8.52, 1.33, 1.93] },
   "F1-OFFICE": { label: "Кабинет", from: [2.91, 7.53], toward: [0.98, 1.44, 9.0] },
+  "F1-BOILER": { label: "Бойлерная", from: [5.92, 6.83], toward: [8.68, 1.08, 6.2] },
   "F1-GARAGE": { label: "Гараж", from: [9.28, 13.94], toward: [9.78, 0.9, 8.35] },
 } as const;
 type ReferenceView = keyof typeof referenceViews;
@@ -877,7 +884,7 @@ function Scene({
   windows: boolean;
   selected: string;
   onSelect: (id: string) => void;
-  onReady: (api: SceneAPI) => void;
+  onReady: (api: SceneAPI | null) => void;
   onMeasure: (v: string) => void;
   onError: (s: string) => void;
 }) {
@@ -1098,6 +1105,11 @@ function Scene({
     });
     detailLivingKitchenFurniture(root);
     const kitchenLights = applyKitchenReference(root, spec);
+    applyAsBuiltWindows(root, spec);
+    const supersededElectrical = new Set(
+      addAsBuiltElectrical(spec, floors).map(({ plannedId }) => plannedId),
+    );
+    floors[1].add(createAsBuiltBoiler(spec), createAsBuiltStairLights(spec));
     const office = createOfficeReference(spec);
     const garage = createGarageReference(spec, root);
     const garageWallsFinish = createGarageWallFinish(spec);
@@ -1556,6 +1568,11 @@ function Scene({
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
+          const showElectrical = electricalLayerVisible(
+            k,
+            s.electrical,
+            k === "electrical" && supersededElectrical.has(o.userData.electricalId),
+          );
           const bedroom = o.userData.roomId === BEDROOM;
           const obsolete =
             (bedroom && !o.userData.styledBedroom && !o.userData.designFurniture) ||
@@ -1565,7 +1582,7 @@ function Scene({
             String(o.userData.floor) === floor ||
             (floor === "2" &&
               o.userData.floor === 1 &&
-              ["stairs", "rail", "stair-wall"].includes(k));
+              ["stairs", "rail", "stair-wall", "observed-stair-lead"].includes(k));
           o.visible =
             onFloor &&
             (k === "furniture"
@@ -1574,15 +1591,14 @@ function Scene({
                 ? isWalk || s.ceilings
                 : k === "bedroom-decoration"
                   ? s.furniture && s.showOriginal
-                  : k === "equipment"
+                  : k === "equipment" || k === "observed-equipment"
                     ? s.equipment
-                    : k === "electrical"
-                      ? !isWalk && s.electrical
-                      : k === "ceiling"
+                    : (showElectrical ??
+                      (k === "ceiling"
                         ? isWalk || s.ceilings
                         : k === "window"
                           ? s.windows
-                          : true);
+                          : true)));
           if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
@@ -1595,7 +1611,14 @@ function Scene({
           mat.clippingPlanes =
             !isWalk &&
             s.cut &&
-            ["wall", "garage-wall-finish", "window", "stair-wall", "electrical"].includes(k)
+            [
+              "wall",
+              "garage-wall-finish",
+              "window",
+              "stair-wall",
+              "electrical",
+              "observed-electrical",
+            ].includes(k)
               ? o.userData.floor === 2 || (k === "stair-wall" && floor === "2")
                 ? upperPlanes
                 : lowerPlanes
@@ -1712,6 +1735,7 @@ function Scene({
       renderer.domElement.remove();
       labelNodes.forEach((x) => x.div.remove());
       state.current = null;
+      onReady(null);
     };
   }, [spec]);
   useEffect(() => {
@@ -1771,7 +1795,7 @@ export default function Home() {
   const currentRoom = spec.rooms.find((r) => r.id === selected);
   const visibleRooms = spec.rooms.filter((r) => floor === "all" || r.floor === Number(floor));
   const handleSelect = useCallback((id: string) => setSelected(id), []);
-  const onReady = useCallback((a: SceneAPI) => {
+  const onReady = useCallback((a: SceneAPI | null) => {
     api.current = a;
   }, []);
   const notify = (s: string) => {
@@ -1936,25 +1960,27 @@ export default function Home() {
             <p>Прогулка и студия интерьера</p>
           </div>
         </div>
-        <div className="floor-tabs" aria-label="Этаж">
-          {[
-            ["1", "1 этаж"],
-            ["2", "2 этаж"],
-            ["all", "Весь дом"],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              className={floor === id ? "active" : ""}
-              onClick={() => {
-                setFloor(id as Floor);
-                api.current?.floor(id as Floor);
-                setSelected("");
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {view !== "plan" && (
+          <div className="floor-tabs" aria-label="Этаж">
+            {[
+              ["1", "1 этаж"],
+              ["2", "2 этаж"],
+              ["all", "Весь дом"],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                className={floor === id ? "active" : ""}
+                onClick={() => {
+                  setFloor(id as Floor);
+                  api.current?.floor(id as Floor);
+                  setSelected("");
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="top-actions">
           <button
             className="icon-button"
@@ -1970,7 +1996,7 @@ export default function Home() {
             aria-pressed={designOpen}
             onClick={() => {
               setDesignOpen(!designOpen);
-              if (view === "dimensions") setView("orbit");
+              if (view === "dimensions" || view === "plan") setView("orbit");
             }}
           >
             <Paintbrush size={19} />
@@ -1982,7 +2008,7 @@ export default function Home() {
         </div>
       </header>
       <div className="work-area">
-        {side && view !== "dimensions" && (
+        {side && view !== "dimensions" && view !== "plan" && (
           <aside className="sidebar">
             <div className="sidebar-heading">
               <div>
@@ -2033,13 +2059,7 @@ export default function Home() {
                   equipment,
                   setEquipment,
                   <Settings2 size={17} />,
-                  "Радиаторы и кондиционеры",
-                )}
-                {toggle(
-                  electrical,
-                  setElectrical,
-                  <Settings2 size={17} />,
-                  "Розетки и выключатели",
+                  "Радиаторы и оборудование",
                 )}
                 {toggle(ceilings, setCeilings, <Layers3 size={17} />, "Потолки и скосы")}
                 {toggle(cut, setCut, <Scissors size={17} />, "Стены до 1,15 м")}
@@ -2065,9 +2085,13 @@ export default function Home() {
             )}
           </aside>
         )}
-        <section className={`viewport ${view === "dimensions" ? "dimensions-mode" : ""}`}>
+        <section
+          className={`viewport ${view === "dimensions" ? "dimensions-mode" : view === "plan" ? "technical-plan-mode" : ""}`}
+        >
           {view === "dimensions" ? (
             <DimensionView spec={spec} floor={floor} selected={selected} onSelect={handleSelect} />
+          ) : view === "plan" ? (
+            <TechnicalPlan spec={spec} floor={floor === "2" ? "2" : "1"} onFloor={setFloor} />
           ) : (
             <Scene
               spec={spec}
@@ -2093,7 +2117,7 @@ export default function Home() {
             />
           )}
           <div className="viewport-top">
-            {!side && (
+            {!side && view !== "plan" && view !== "dimensions" && (
               <button
                 className="floating-icon"
                 title="Показать панель"
@@ -2120,8 +2144,9 @@ export default function Home() {
                 className={view === "plan" ? "active" : ""}
                 onClick={() => {
                   setView("plan");
-                  setCut(true);
-                  setCeilings(false);
+                  if (floor === "all") setFloor("1");
+                  setDesignOpen(false);
+                  setMeasure("");
                 }}
               >
                 План
@@ -2139,7 +2164,20 @@ export default function Home() {
                 <Ruler size={15} /> Размеры
               </button>
             </div>
-            {view !== "dimensions" && (
+            {view !== "dimensions" && view !== "plan" && (
+              <button
+                type="button"
+                aria-label="Розетки и выключатели"
+                title={electrical ? "Скрыть электрику" : "Показать электрику"}
+                aria-pressed={electrical}
+                className={`electrical-toggle ${electrical ? "active" : ""}`}
+                onClick={() => setElectrical((enabled) => !enabled)}
+              >
+                <Zap size={17} />
+                <span>Электрика</span>
+              </button>
+            )}
+            {view !== "dimensions" && view !== "plan" && (
               <span className="scale-tag">Метры · {furniture ? "с мебелью" : "без мебели"}</span>
             )}
           </div>
@@ -2178,7 +2216,7 @@ export default function Home() {
               </select>
             </div>
           )}
-          {view !== "dimensions" && (
+          {view !== "dimensions" && view !== "plan" && (
             <div className="viewport-tools">
               <button title="Весь этаж в кадре · R" onClick={() => api.current?.home()}>
                 <Maximize size={19} />
@@ -2204,36 +2242,21 @@ export default function Home() {
                   <Scan size={19} />
                 </button>
               )}
-              {view !== "plan" && (
-                <button
-                  title="Контактные тени"
-                  aria-label="Контактные тени"
-                  aria-pressed={deepShadows}
-                  className={deepShadows ? "active" : ""}
-                  onClick={() => setDeepShadows((v) => !v)}
-                >
-                  <Sun size={19} />
-                </button>
-              )}
+              <button
+                title="Контактные тени"
+                aria-label="Контактные тени"
+                aria-pressed={deepShadows}
+                className={deepShadows ? "active" : ""}
+                onClick={() => setDeepShadows((v) => !v)}
+              >
+                <Sun size={19} />
+              </button>
               <button title="Сохранить изображение" onClick={() => api.current?.screenshot()}>
                 <Camera size={19} />
               </button>
             </div>
           )}
-          {view === "plan" && floor === "2" && !ceilings && (
-            <button
-              className="ceiling-hint"
-              onClick={() => {
-                setCeilings(true);
-                setCut(false);
-              }}
-            >
-              <Layers3 size={18} />
-              <span>Показать скошенные потолки</span>
-              <ArrowUpRight size={17} />
-            </button>
-          )}
-          {view !== "dimensions" && measure && (
+          {view !== "dimensions" && view !== "plan" && measure && (
             <div className="measure-result">
               <Ruler size={18} />
               {measure}
@@ -2242,35 +2265,39 @@ export default function Home() {
               </button>
             </div>
           )}
-          {view !== "dimensions" && view !== "walk" && !designOpen && currentRoom && (
-            <div className="selection-card">
-              <button
-                className="close-selection"
-                title="Снять выбор"
-                onClick={() => setSelected("")}
-              >
-                <X size={16} />
-              </button>
-              <span className="eyebrow">
-                {currentRoom.floor} ЭТАЖ · {currentRoom.id}
-              </span>
-              <h3>{currentRoom.name}</h3>
-              <div className="room-stats">
-                <span>
-                  <b>{ru(polygonArea(currentRoom.polygon))}</b> м²<small>в модели</small>
+          {view !== "dimensions" &&
+            view !== "plan" &&
+            view !== "walk" &&
+            !designOpen &&
+            currentRoom && (
+              <div className="selection-card">
+                <button
+                  className="close-selection"
+                  title="Снять выбор"
+                  onClick={() => setSelected("")}
+                >
+                  <X size={16} />
+                </button>
+                <span className="eyebrow">
+                  {currentRoom.floor} ЭТАЖ · {currentRoom.id}
                 </span>
-                <span>
-                  <b>{ru(roomHeight(currentRoom, spec))}</b> м
-                  <small>{currentRoom.floor === 1 ? "до потолка" : "в высокой части"}</small>
-                </span>
+                <h3>{currentRoom.name}</h3>
+                <div className="room-stats">
+                  <span>
+                    <b>{ru(polygonArea(currentRoom.polygon))}</b> м²<small>в модели</small>
+                  </span>
+                  <span>
+                    <b>{ru(roomHeight(currentRoom, spec))}</b> м
+                    <small>{currentRoom.floor === 1 ? "до потолка" : "в высокой части"}</small>
+                  </span>
+                </div>
+                <p>{currentRoom.dimensions}</p>
+                <small className="source-ref">
+                  {currentRoom.sourceLabel ??
+                    `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
+                </small>
               </div>
-              <p>{currentRoom.dimensions}</p>
-              <small className="source-ref">
-                {currentRoom.sourceLabel ??
-                  `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
-              </small>
-            </div>
-          )}
+            )}
           {view === "walk" && (
             <div className="walk-help">
               <Footprints size={17} />
@@ -2280,7 +2307,7 @@ export default function Home() {
               <span className="walk-touch">Свайп слева — идти · справа — смотреть</span>
             </div>
           )}
-          {designOpen && view !== "dimensions" && (
+          {designOpen && view !== "dimensions" && view !== "plan" && (
             <DesignPanel
               rooms={spec.rooms}
               selected={selected}
@@ -2311,7 +2338,7 @@ export default function Home() {
               }
             />
           )}
-          {view !== "dimensions" && view !== "walk" && (
+          {view !== "dimensions" && view !== "plan" && view !== "walk" && (
             <div className="viewport-bottom">
               <span>
                 <i />{" "}
