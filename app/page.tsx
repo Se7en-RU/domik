@@ -1007,8 +1007,17 @@ function Scene({
       if (o.isMesh) {
         if (o.userData.kind === "room") rooms.push(o);
         // Glazing should admit sunlight; opaque frames still project shadows.
-        if (o.userData.kind === "window" && o.name === o.userData.openingId) o.castShadow = false;
         o.material = o.material.clone();
+        if (o.userData.kind === "window" && o.name === o.userData.openingId) {
+          // The thin pane transmits direct light. Keep specular reflections,
+          // without projecting a second opaque patch of sunlight onto glass.
+          o.castShadow = o.receiveShadow = false;
+          o.material.color.set(0x142533);
+          o.material.roughness = 0.08;
+          o.material.metalness = 0.92;
+          o.material.opacity = 0.105;
+          o.material.side = THREE.FrontSide;
+        }
         if (o.userData.kind === "room") {
           const id = String(o.userData.roomId);
           // Display materials only. The measured JSON and GLB remain unchanged.
@@ -1106,12 +1115,13 @@ function Scene({
     const interior = createInteriorScene(root, floors, spec);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
     const bedroomFurniture = createBedroomFurniture(spec);
-    const bedroomDetails = createBedroomDetails(spec, fullLighting);
+    const bedroomDetails = createBedroomDetails(spec);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
     // Emitters are positioned from measured openings, never from the camera.
     const levelTwo = spec.parameters.groundHeight + spec.parameters.slabThickness;
     const windowByRoom = new Map<string, WindowEmitter[]>();
-    for (const wall of wallSet(spec)) {
+    const lightWalls = wallSet(spec);
+    for (const wall of lightWalls) {
       const len = wallLength(wall);
       if (len <= 0.0001) continue;
       const ux = (wall.b[0] - wall.a[0]) / len,
@@ -1132,6 +1142,7 @@ function Scene({
           const floorY = storyY + roomFloorOffset(room, spec);
           const windows = windowByRoom.get(room.id) ?? [];
           windows.push({
+            floor: room.floor,
             x: point[0],
             z: point[1],
             y: storyY + opening.sill + opening.height * 0.5,
@@ -1147,7 +1158,14 @@ function Scene({
         }
       }
     }
-    const windowLighting = createWindowLighting(scene, windowByRoom, modelBounds, fullLighting);
+    const windowLighting = createWindowLighting(
+      scene,
+      windowByRoom,
+      modelBounds,
+      fullLighting,
+      daylight.direction,
+      lightWalls,
+    );
     let queuedBedroomShot: BedroomShot | undefined;
     let queuedReferenceShot: ReferenceView | undefined;
     let shownDesign: InteriorDesign | undefined;
@@ -1487,6 +1505,7 @@ function Scene({
       windowLighting.setWalking(isWalk);
       bedroomDetails.lights.visible =
         (isWalk || (!isPlan && floor !== "1" && !split)) && s.furniture && s.showOriginal;
+      referenceSurfaces.setSconces(bedroomDetails.lights.visible);
       kitchenLights.visible = isWalk && s.furniture && s.showOriginal;
       office.lights.visible = isWalk;
       for (const light of garageLights) light.visible = isWalk;
@@ -1550,7 +1569,7 @@ function Scene({
           if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-          windowLighting.attach(mat);
+          windowLighting.attach(mat, k === "room" || k === "floor-finish");
           // Atmospheric haze softens the distant lawn, not the house during a tall mobile orbit.
           if (mat.fog) {
             mat.fog = false;
@@ -1582,6 +1601,7 @@ function Scene({
           }
         }
       }
+      if (isWalk) windowLighting.bakeContacts(root, levelTwo);
       if (preload) {
         warmWalk();
         return;

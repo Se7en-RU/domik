@@ -134,7 +134,7 @@ export function createDaylight(
 
   // An oblique sun reaches the low-Z and west-facing windows; the opposite rooms
   // retain cool skylight instead of receiving equally bright direct light.
-  const direction = new THREE.Vector3(-0.49, 0.62, -0.61).normalize();
+  const direction = new THREE.Vector3(-0.49, 0.46, -1.0).normalize();
   let environment: THREE.WebGLRenderTarget | undefined;
   let interior: THREE.WebGLRenderTarget | undefined;
   try {
@@ -162,45 +162,55 @@ export function createDaylight(
   sky.frustumCulled = false;
   sky.renderOrder = -10000;
 
-  const sun = new THREE.DirectionalLight(0xfff0db, 3.05);
+  const sun = new THREE.DirectionalLight(0xffefcf, 5.9);
   sun.name = "Daylight sun";
   sun.castShadow = true;
   const target = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
   const extent = bounds.isEmpty() ? 18 : bounds.getSize(new THREE.Vector3()).length();
   sun.position.copy(target).addScaledVector(direction, extent + 12);
   sun.target.position.copy(target);
-  const resolution = quality === "high" ? 2048 : quality === "low" ? 1024 : 1536;
+  const resolution = Math.min(
+    renderer.capabilities.maxTextureSize,
+    quality === "high" ? 3584 : quality === "low" ? 1536 : 2304,
+  );
   sun.shadow.mapSize.set(resolution, resolution);
   // The sun only needs a redraw after scene changes.
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
-  sun.shadow.bias = -0.00015;
-  sun.shadow.normalBias = 0.019;
+  sun.shadow.bias = -0.000075;
+  sun.shadow.normalBias = 0.008;
 
-  // Fit the shadow atlas to the house, not the distant landscape. Include the
-  // viewer's exploded upper story and keep a small apron for exterior shadows.
-  const region = bounds.isEmpty()
-    ? new THREE.Box3(new THREE.Vector3(-8, -2, -8), new THREE.Vector3(8, 8, 8))
-    : bounds.clone().expandByVector(new THREE.Vector3(2.5, 1.5, 2.5));
-  region.max.y += 4.8;
-  const camera = sun.shadow.camera;
-  camera.position.copy(sun.position);
-  camera.lookAt(target);
-  camera.updateMatrixWorld(true);
-  const shadowBounds = new THREE.Box3();
-  for (const x of [region.min.x, region.max.x])
-    for (const y of [region.min.y, region.max.y])
-      for (const z of [region.min.z, region.max.z])
-        shadowBounds.expandByPoint(
-          new THREE.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse),
-        );
-  camera.left = shadowBounds.min.x;
-  camera.right = shadowBounds.max.x;
-  camera.bottom = shadowBounds.min.y;
-  camera.top = shadowBounds.max.y;
-  camera.near = Math.max(0.25, -shadowBounds.max.z);
-  camera.far = Math.max(camera.near + 1, -shadowBounds.min.z);
-  camera.updateProjectionMatrix();
+  // One stable orthographic frustum covers both storeys. Reserve space
+  // for the exploded model only while surveying the building.
+  let fitted: boolean | undefined;
+  function fitSun(inside: boolean) {
+    if (fitted === inside) return;
+    fitted = inside;
+    const region = bounds.isEmpty()
+      ? new THREE.Box3(new THREE.Vector3(-8, -2, -8), new THREE.Vector3(8, 8, 8))
+      : bounds.clone().expandByScalar(inside ? 0.12 : 1.6);
+    if (!inside) region.max.y += 4.8;
+    const camera = sun.shadow.camera;
+    camera.position.copy(sun.position);
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    const shadowBounds = new THREE.Box3();
+    for (const x of [region.min.x, region.max.x])
+      for (const y of [region.min.y, region.max.y])
+        for (const z of [region.min.z, region.max.z])
+          shadowBounds.expandByPoint(
+            new THREE.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse),
+          );
+    camera.left = shadowBounds.min.x;
+    camera.right = shadowBounds.max.x;
+    camera.bottom = shadowBounds.min.y;
+    camera.top = shadowBounds.max.y;
+    camera.near = Math.max(0.25, -shadowBounds.max.z);
+    camera.far = Math.max(camera.near + 1, -shadowBounds.min.z);
+    camera.updateProjectionMatrix();
+
+    sun.shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
+  }
 
   // Distinguish cool diffuse skylight from the weaker, warmer ground bounce,
   // leaving room for local window bounce and ambient occlusion in the interiors.
@@ -211,7 +221,10 @@ export function createDaylight(
   scene.add(sky, sun, sun.target, skyFill, ambient);
   return {
     sun,
+    direction,
     setView(plan: boolean, inside: boolean) {
+      fitSun(inside);
+      sun.intensity = inside ? 5.9 : 3.05;
       sky.visible = !plan;
       // The global environment supplies material response, not unshadowed
       // full-intensity skylight through roofs. Windows light enclosed rooms.
@@ -222,9 +235,9 @@ export function createDaylight(
           ? interior!.texture
           : (environment?.texture ?? prior.environment);
       scene.environmentIntensity =
-        plan || !environment ? prior.environmentIntensity : lit ? 0.35 : inside ? 0.21 : 0.55;
-      skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.26 : 0.53;
-      ambient.intensity = inside ? 0.105 : 0.095;
+        plan || !environment ? prior.environmentIntensity : lit ? 0.29 : inside ? 0.15 : 0.55;
+      skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.18 : 0.53;
+      ambient.intensity = inside ? 0.058 : 0.095;
     },
     invalidateShadows() {
       sun.shadow.needsUpdate = true;

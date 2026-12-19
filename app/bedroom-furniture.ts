@@ -136,10 +136,10 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     });
   const upholstery = fabric(0xcebba8);
   const upholsteryStitch = fabric(0xbdab96, 0.002);
-  const duvet = fabric(0xf2eee6, 0.004);
-  const pillow = fabric(0xece7df, 0.0025);
-  const olive = fabric(0x777d5d, 0.0038, true);
-  const sage = fabric(0x939777, 0.0032, true);
+  const duvet = fabric(0xf4e5d1, 0.0022);
+  const pillow = fabric(0xf1e3cd, 0.0017);
+  const olive = fabric(0x737552, 0.002, true);
+  const sage = fabric(0x979972, 0.002, true);
   const oak = new THREE.MeshStandardMaterial({ color: 0xd7b88c, map: grain, roughness: 0.67 });
   const neutral = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.69 });
   const pages = new THREE.MeshStandardMaterial({ color: 0xeee4d1, roughness: 0.96 });
@@ -205,6 +205,26 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     z: number,
   ) => add(anchor, id, new RoundedBoxGeometry(w, h, d, 4, radius), mat, x, y, z);
 
+  // Tapered creases in bed coordinates. The cover and the throw share
+  // the same support surface, including the drop beside the mattress.
+  const bell = (t: number) => Math.exp(-t * t);
+  function drape(u: number, v: number) {
+    const edge = Math.abs(2 * u - 1);
+    const t = v + 0.025 * Math.sin(10 * u + 5 * v) + 0.014 * Math.sin(23 * u - 8 * v);
+    const gather = (line: number, width: number) =>
+      bell((t - line) / width) - 0.48 * bell((t - line - width * 1.3) / (0.65 * width));
+    const roll =
+      0.036 * gather(0.23 + 0.32 * u, 0.043) * bell((u - 0.23) / 0.27) +
+      0.038 * gather(0.68 - 0.5 * u, 0.032) * bell((u - 0.82) / 0.23) +
+      0.026 * gather(0.68 - 0.22 * u, 0.048) * bell((u - 0.45) / 0.39) +
+      0.019 * gather(0.16 + 0.16 * u, 0.027) * bell((u - 0.62) / 0.3);
+    const ripple =
+      0.007 * Math.sin(u * 27 + 8 * t + Math.sin(t * 18)) +
+      0.004 * Math.sin(u * 52 - 17 * t + Math.sin(u * 12 + 8 * t));
+    const drop = (0.12 + 0.025 * Math.sin(14 * v + 3 * u)) * edge ** 9;
+    return (roll + ripple) * (1 - 0.7 * THREE.MathUtils.smoothstep(v, 0.55, 0.74)) - drop;
+  }
+
   function soft(
     anchor: THREE.Group,
     id: string,
@@ -223,10 +243,15 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     const isThrow = id === "Olive throw";
     const isPillow = id.endsWith("pillow") || id.endsWith("cushion");
     // Uniform interior tessellation lets folds exist across the fabric, not only on its bevel.
-    const sx = isDuvet || isThrow ? 64 : 30;
-    const sz = isDuvet ? 56 : isThrow ? 38 : 28;
+    const sx = isDuvet || isThrow ? 86 : 36;
+    const sz = isDuvet ? 80 : isThrow ? 38 : 32;
     const geo = new THREE.BoxGeometry(w, h, d, sx, 7, sz);
     const p = geo.getAttribute("position");
+    // Keep the yarn pitch consistent on sheets, small cushions and hems.
+    const uv = geo.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * w * 1.65, uv.getY(i) * d * 1.65);
+    }
     const half = new THREE.Vector3(w / 2, h / 2, d / 2);
     const epsilon = 0.00001;
     const radius = Math.max(epsilon, Math.min(r, half.x, half.y, half.z) - epsilon);
@@ -249,48 +274,35 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       const cloud = Math.pow(Math.max(0, Math.sin(Math.PI * u) * Math.sin(Math.PI * v)), 0.58);
       let lift = 0;
       if (isDuvet) {
-        const diagonal = u + 0.12 * Math.sin(5.1 * v) + 0.13 * v;
-        const ridge =
-          Math.sin(5.1 * Math.PI * diagonal) * 0.68 +
-          Math.sin(11.9 * Math.PI * diagonal - 4.7 * v) * 0.28;
-        const foot =
-          0.72 * Math.sin(10.5 * Math.PI * v + 3.1 * u) * Math.exp(-(((u - 0.18) / 0.28) ** 2));
-        const cover = 1 - 0.73 * THREE.MathUtils.smoothstep(v, 0.59, 0.81);
-        // Cloth tension gathers at the tucked sides. Vary the length and
-        // direction of each pleat, tapering the ridges towards the centre.
-        const edge = Math.abs(2 * centerU);
-        const pleat = v + 0.14 * Math.sin(3.5 * u + 0.5) + 0.04 * Math.sin(11 * u + 4 * v);
-        const creases =
-          Math.pow(Math.max(0, Math.cos(pleat * 32 + u * 7)), 3) * 0.88 -
-          0.55 * Math.pow(Math.max(0, Math.cos(pleat * 32 + u * 7 + 1.9)), 2);
-        lift = (ridge * 1.15 + foot + creases * edge * 1.96) * folds * cloud * top * cover;
-        lift -=
-          0.05 *
-          Math.pow(Math.abs(2 * centerU), 8) *
-          (0.65 + 0.35 * Math.sin(16 * v)) *
-          Math.sin(Math.PI * v);
+        lift = drape(u, v) * (0.7 + 0.3 * top);
+        lift += 0.012 * Math.sin(19 * u + 3 * v) * bell((v - 0.13) / 0.09) * top;
+        vtx.x += 0.014 * Math.sin(22 * v + 2 * u) * (2 * centerU) ** 6;
       } else if (isThrow) {
-        const asym = u + 0.11 * v + 0.035 * Math.sin(v * 8);
-        lift =
-          folds *
+        // Express the throw in the same coordinates as the underlying duvet.
+        const t = v + 0.11 * Math.sin(7 * u + 1.9) + 0.05 * Math.sin(15 * u + v);
+        lift = drape(
+          0.5 + (centerU * 0.955) / 0.986,
+          0.5 + (0.326 + 0.261 * centerV - 0.137) / 0.693,
+        );
+        lift +=
           top *
-          (0.74 * Math.sin(6.6 * Math.PI * v + 1.4 * asym) +
-            0.24 * Math.cos(13.9 * Math.PI * v + 3 * asym)) *
-          (0.35 + 0.65 * Math.sin(Math.PI * v));
-        lift -= 0.087 * Math.pow(Math.abs(2 * centerU), 6) * (0.7 + 0.3 * Math.cos(v * 5.2));
-        // Let the thicker lower hem hang over the soft border, inside the bed footprint.
-        lift -= 0.025 * THREE.MathUtils.smoothstep(v, 0.77, 1);
-        // Roll the upper lip into this same cloth surface, avoiding intersecting hems.
-        lift += 0.018 * Math.exp(-(((v - 0.075) / 0.055) ** 2)) * top;
+          (folds * (0.84 * bell((t - 0.13) / 0.09) + 0.53 * bell((t - 0.49) / 0.14)) +
+            0.01 * Math.sin(29 * u + 5 * t) -
+            0.012 * bell((t - 0.29) / 0.06));
+        vtx.z += 0.062 * Math.sin(7 * u + 1.2) + 0.013 * Math.sin(17 * u + 2 * v);
+        lift -= 0.045 * THREE.MathUtils.smoothstep(v, 0.84, 1);
       } else if (isPillow) {
         const squish =
-          0.42 +
-          0.71 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
+          0.26 +
+          0.97 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
         const edge = Math.max(Math.abs(2 * centerU), Math.abs(2 * centerV));
         const pinch =
           Math.pow(edge, 3) *
-          (0.068 * Math.sin(27 * u + v * 11 + phase) + 0.075 * Math.sin(21 * v + 12 * u + phase));
-        vtx.y *= squish + pinch;
+          (0.043 * Math.sin(27 * u + v * 11 + phase) + 0.045 * Math.sin(21 * v + 12 * u + phase));
+        const seam = bell((edge - 0.9) / 0.06);
+        vtx.y *= squish + pinch - 0.14 * seam;
+        vtx.y += 0.005 * Math.sin(24 * u + 13 * v + phase) * edge ** 3;
+        vtx.z += 0.011 * Math.sin(11 * u + phase * 4) * (2 * centerV) ** 4;
         lift =
           (0.87 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
             0.37 * Math.sin(v * 24 - u * 18 + phase)) *
@@ -302,7 +314,12 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
         vtx.z *=
           1 - 0.1 * Math.pow(Math.max(0, 1 - 4 * centerU ** 2), 3) * Math.abs(2 * centerV) ** 4;
       } else {
-        lift = Math.sin(7 * Math.PI * u + 3 * v + phase) * folds * top * cloud;
+        vtx.z += 0.031 * Math.sin(9 * u) + 0.017 * Math.sin(18 * u + v);
+        lift =
+          drape(u, 0.07) +
+          (0.018 * Math.cos(7 * u + 3 * v) + Math.sin(7 * Math.PI * u + 3 * v + phase) * folds) *
+            top *
+            cloud;
       }
       p.setXYZ(i, vtx.x, vtx.y + lift, vtx.z);
     }
@@ -447,7 +464,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0.029,
       pillow,
       0,
-      0.551,
+      0.572,
       -d * 0.16,
       0.009,
       0.6,
@@ -497,7 +514,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       0.019,
       olive,
       0,
-      0.616,
+      0.606,
       d * 0.326,
       0.033,
       1.3,

@@ -27,11 +27,8 @@ export function createAmbientOcclusion(
   const supported = Array.from(hdrSamples).filter(
     (n) => n > 1 && n <= 4 && depthSamples.includes(n),
   );
-  const samples = supported.length
-    ? desktop
-      ? Math.max(...supported)
-      : Math.min(...supported)
-    : 0;
+  // Match the actual HDR and depth attachments, not the default canvas.
+  const samples = supported.length ? Math.max(...supported) : 0;
   const depth = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
   depth.minFilter = depth.magFilter = THREE.NearestFilter;
   const buffer = new THREE.WebGLRenderTarget(2, 2, {
@@ -48,8 +45,8 @@ export function createAmbientOcclusion(
   ao.setGBuffer(depth);
   ao.output = GTAOPass.OUTPUT.Off;
   ao.updateGtaoMaterial({
-    radius: 0.34,
-    thickness: 0.24,
+    radius: 0.19,
+    thickness: 0.14,
     distanceFallOff: 0.7,
     distanceExponent: 1.65,
     scale: 1.08,
@@ -59,9 +56,9 @@ export function createAmbientOcclusion(
   ao.updatePdMaterial({
     samples: desktop ? 16 : 12,
     rings: 2,
-    radius: desktop ? 4.5 : 4.0,
+    radius: desktop ? 3.2 : 2.8,
     radiusExponent: 1.25,
-    depthPhi: 1.5,
+    depthPhi: 0.55,
     normalPhi: 2.8,
     lumaPhi: 5.5,
   });
@@ -135,16 +132,16 @@ export function createAmbientOcclusion(
         vec3 base = texture2D(tColor, vUv).rgb;
         float contact = sampleOcclusion(vUv);
         #if DOMIK_POST_AA == 1
-        // On devices that cannot multisample the HDR/depth attachments,
-        // smooth high-contrast colour edges with the single-sample fallback.
-        vec3 dx = texture2D(tColor, vUv + vec2(invSize.x, 0.0)).rgb
-                + texture2D(tColor, vUv - vec2(invSize.x, 0.0)).rgb;
-        vec3 dy = texture2D(tColor, vUv + vec2(0.0, invSize.y)).rgb
-                + texture2D(tColor, vUv - vec2(0.0, invSize.y)).rgb;
-        float edge = min(0.20, length(base * 4.0 - dx - dy) * 0.16);
-        base = mix(base, (dx + dy) * 0.25, edge);
+        // Area resolve for the single-sample fallback. No frame history.
+        vec2 o = invSize * 0.375;
+        base = 0.25 * (texture2D(tColor, vUv+o).rgb + texture2D(tColor, vUv-o).rgb
+          + texture2D(tColor, vUv+vec2(o.x,-o.y)).rgb + texture2D(tColor, vUv+vec2(-o.x,o.y)).rgb);
         #endif
-        float attenuation = mix(1.0, max(0.45, contact), amount);
+        // Ambient occlusion must not cut a black line into a sunlit reveal.
+        // Leave direct highlights intact while grounding recessed surfaces.
+        float lightness = dot(base, vec3(0.2126, 0.7152, 0.0722));
+        float indirectFraction = 1.0 - 0.45 * smoothstep(0.27, 1.3, lightness);
+        float attenuation = mix(1.0, max(0.45, contact), amount * indirectFraction);
         gl_FragColor = vec4(base * attenuation, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -158,11 +155,18 @@ export function createAmbientOcclusion(
 
   let renderable = false;
   function resize(w: number, h: number) {
-    const pixelRatio = renderer.getPixelRatio();
-    const scale = Math.min(pixelRatio, (desktop ? 1550 : 930) / Math.max(w, h));
-    const width = Math.max(2, Math.round(w * scale));
-    const height = Math.max(2, Math.round(h * scale));
-    buffer.setSize(width, height);
+    // Match the physical canvas even on wide viewports. Limit total pixels
+    // to bound HDR + depth memory on phones. Supersample if MSAA is missing.
+    const pixels = desktop ? 2_700_000 : 1_400_000;
+    function sizeTarget() {
+      const scale = Math.min(
+        renderer.getPixelRatio() * (buffer.samples ? 1 : 1.5),
+        Math.sqrt(pixels / (w * h)),
+        renderer.capabilities.maxTextureSize / Math.max(w, h),
+      );
+      buffer.setSize(Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale)));
+    }
+    sizeTarget();
     // Guard against driver-specific attachment combinations. Degrade the
     // filter, then fall back to the ordinary canvas rather than a black view.
     const previousTarget = renderer.getRenderTarget();
@@ -174,14 +178,16 @@ export function createAmbientOcclusion(
       buffer.samples = 0;
       mat.defines.DOMIK_POST_AA = 1;
       mat.needsUpdate = true;
+      sizeTarget();
       renderer.setRenderTarget(buffer);
       renderable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       renderer.setRenderTarget(previousTarget);
     }
+    const { width, height } = buffer;
     mat.uniforms.invSize.value.set(1 / width, 1 / height);
     const aoScale = Math.min(
-      desktop ? 0.66 : 0.55,
-      (desktop ? 820 : 450) / Math.max(width, height),
+      desktop ? 0.8 : 0.68,
+      (desktop ? 1152 : 730) / Math.max(width, height),
     );
     const aoWidth = Math.max(2, Math.round(width * aoScale));
     const aoHeight = Math.max(2, Math.round(height * aoScale));
@@ -193,7 +199,7 @@ export function createAmbientOcclusion(
     resize,
     render(walk: boolean) {
       mat.uniforms.amount.value = walk ? (desktop ? 0.84 : 0.76) : desktop ? 0.58 : 0.47;
-      ao.gtaoMaterial.uniforms.scale.value = walk ? 1.65 : 1.08;
+      ao.gtaoMaterial.uniforms.scale.value = walk ? 1.48 : 1.08;
       if (!renderable) {
         renderer.render(scene, camera);
         return;

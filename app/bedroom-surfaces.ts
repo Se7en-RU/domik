@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import type originalSpec from "../lib/house.json";
+import { sconceWallIrradiance, wallChart } from "./bedroom-fixtures";
 import { floorSeams } from "./floor-seams";
 
 type Spec = typeof originalSpec;
@@ -88,7 +89,7 @@ function oakTextures() {
       const j = mod(horizontal ? y : y - (n - 4), PERIOD);
       const salt = 39 + i * 19 + j * 57;
       const seed = hash(i, j);
-      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 14;
+      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 19;
       const warm = (hash(i + 73, j - 13) - 0.5) * 18;
       const seam = Math.min(run, 4 - run, width, 1 - width);
       const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.004, 0.025);
@@ -113,12 +114,12 @@ function oakTextures() {
         4 * rings;
       const k = py * size + px,
         offset = k * 4;
-      const joinDark = 12 * joint + 3 * bevel;
+      const joinDark = 17 * joint + 4 * bevel;
       color.set(
         [
-          195 + boardColor * 1.28 + warm * 0.35 + grain * 1.22 - joinDark,
-          154 + boardColor + grain * 1.22 - joinDark,
-          108 + boardColor * 0.85 - warm * 0.73 + grain - joinDark * 0.82,
+          190 + boardColor * 1.28 + warm * 0.35 + grain * 1.22 - joinDark,
+          143 + boardColor + grain * 1.22 - joinDark,
+          91 + boardColor * 0.85 - warm * 0.73 + grain - joinDark * 0.82,
           255,
         ],
         offset,
@@ -263,11 +264,16 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       }
       source = new THREE.MeshStandardMaterial({
         ...plaster,
-        color: finish === "olive" ? 0x777c5c : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
+        color: finish === "olive" ? 0x717857 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
         roughness: 0.98,
         normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.12 : 0.36),
         side: THREE.DoubleSide,
       });
+    }
+    if (finish === "olive") {
+      source.lightMap = sconceWallIrradiance();
+      owned.add(source.lightMap);
+      source.lightMapIntensity = 9.0;
     }
     source.name = `Reference finish ${finish}`;
     mats.set(finish, source);
@@ -384,6 +390,12 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
       geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      if (finish === "olive") {
+        const lightUV: number[] = [];
+        for (let i = 0; i < positions.length; i += 3)
+          lightUV.push(positions[i + 2] / wallChart.width, positions[i + 1] / wallChart.height);
+        geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(lightUV, 2));
+      }
       const overlay = new THREE.Mesh(geometry, material(finish));
       overlay.name = `${roomId} ${finish}`;
       overlay.userData = {
@@ -434,6 +446,10 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   }
 
   return {
+    setSconces(lit: boolean) {
+      const wall = mats.get("olive");
+      if (wall) wall.lightMapIntensity = lit ? 9.0 : 0;
+    },
     apply(show: (roomId: string, surface: "floor" | "walls" | "ceiling") => boolean) {
       for (const { layer, roomId, kind } of overlays)
         layer.visible = show(
