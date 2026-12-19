@@ -108,54 +108,116 @@ function bladeGeometry() {
 // daylight backdrop without implying a surveyed landscape or filling the yard.
 function distantTrees(dense: boolean) {
   const rand = random(10139);
-  const canopy = new THREE.IcosahedronGeometry(1, dense ? 2 : 1);
-  const position = canopy.attributes.position;
-  const rgb = new Float32Array(position.count * 3);
-  const up = new THREE.Vector3(-0.49, 0.68, -0.61).normalize();
-  const p = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    p.fromBufferAttribute(position, i);
-    const variety = noise(p.x * 5.3 + p.y * 1.8 + 34, p.z * 5.9 + p.y * 1.1 + 61);
-    const shade = 0.57 + 0.42 * Math.max(0, p.dot(up)) + 0.16 * variety;
-    for (let c = 0; c < 3; c++) rgb[i * 3 + c] = shade;
-    p.multiplyScalar(0.9 + variety * 0.2);
-    position.setXYZ(i, p.x, p.y, p.z);
+  // A fixed, mipmapped cluster of twigs and leaves shared by every crown.
+  // These planes face the property and stay still when the camera turns.
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 384;
+  const ink = canvas.getContext("2d")!;
+  const scatter = random(57);
+  // Branch tips, rather than a filled disk: patches of sky remain visible
+  // through the crown. Everything is baked into one shared RGBA sprite.
+  ink.lineCap = "round";
+  function twig(x: number, y: number, angle: number, span: number, depth: number) {
+    const next = angle + (scatter() - 0.5) * 0.39;
+    const ex = x + Math.cos(next) * span,
+      ey = y + Math.sin(next) * span;
+    ink.lineWidth = Math.max(0.7, depth * 0.76);
+    ink.strokeStyle = depth > 3 ? "#77806e" : "#899476";
+    ink.beginPath();
+    ink.moveTo(x, y);
+    ink.quadraticCurveTo(
+      x + Math.cos(angle) * span * 0.53,
+      y + Math.sin(angle) * span * 0.53,
+      ex,
+      ey,
+    );
+    ink.stroke();
+    if (depth < 4) {
+      const n = depth === 1 ? 17 : 10;
+      const base = 100 + 50 * scatter() + 55 * (1 - ey / 384);
+      for (let j = 0; j < n; j++) {
+        const a = scatter() * Math.PI * 2;
+        const rad = Math.sqrt(scatter()) * (depth === 1 ? 10 : 17);
+        const value = Math.max(
+          68,
+          Math.min(255, base + 64 * (scatter() - 0.45) - Math.sin(a) * rad * 1.1),
+        );
+        ink.fillStyle = `rgb(${value},${value},${value})`;
+        ink.beginPath();
+        ink.ellipse(
+          ex + Math.cos(a) * rad,
+          ey + Math.sin(a) * rad,
+          2 + scatter() * 3,
+          1.3 + scatter() * 2,
+          a,
+          0,
+          Math.PI * 2,
+        );
+        ink.fill();
+      }
+    }
+    if (depth <= 1) return;
+    const spread = 0.29 + 0.38 * scatter();
+    twig(ex, ey, next - spread, span * (0.62 + 0.16 * scatter()), depth - 1);
+    twig(ex, ey, next + spread, span * (0.6 + 0.23 * scatter()), depth - 1);
+    if (depth >= 4 && scatter() > 0.33)
+      twig(
+        x + (ex - x) * 0.63,
+        y + (ey - y) * 0.63,
+        next + (scatter() - 0.5) * 1.95,
+        span * 0.71,
+        depth - 1,
+      );
   }
-  canopy.setAttribute("color", new THREE.BufferAttribute(rgb, 3));
+  for (const [angle, span] of [
+    [-1.6, 88],
+    [-2.08, 70],
+    [-1.02, 65],
+  ])
+    twig(187, 342, angle, span, 6);
+  const canopy = new THREE.CanvasTexture(canvas);
+  canopy.colorSpace = THREE.SRGBColorSpace;
+  canopy.generateMipmaps = true;
+  canopy.minFilter = THREE.LinearMipmapLinearFilter;
   const foliage = new THREE.InstancedMesh(
-    canopy,
-    new THREE.MeshBasicMaterial({ vertexColors: true, fog: true }),
-    dense ? 500 : 240,
+    new THREE.PlaneGeometry(3.2, 3.2),
+    new THREE.MeshBasicMaterial({
+      map: canopy,
+      side: THREE.DoubleSide,
+      alphaTest: 0.27,
+      alphaToCoverage: true,
+    }),
+    dense ? 660 : 510,
   );
   foliage.name = "Distant foliage silhouettes";
   const stems = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.045, 0.105, 1, 5),
     new THREE.MeshBasicMaterial({ color: "#726650", fog: true }),
-    dense ? 125 : 60,
+    dense ? 110 : 85,
   );
   stems.name = "Distant tree silhouettes";
   const group = new THREE.Group();
   group.name = "Placeholder distant landscape";
   group.add(stems, foliage);
   const matrix = new THREE.Object3D();
-  const cool = new THREE.Color("#4b674f");
-  const warm = new THREE.Color("#7a8a54");
+  const cool = new THREE.Color("#486944");
+  const warm = new THREE.Color("#a5aa70");
   const hue = new THREE.Color();
   let crowns = 0;
   let trees = 0;
   for (let sector = 0; sector < 36; sector++) {
     // Uneven angular groups, open vistas and different distance layers.
-    if (rand() < 0.23) continue;
+    if (rand() < 0.08) continue;
     const theta = ((sector + rand() * 0.8) * Math.PI) / 18;
-    const r = 43 + rand() * 28;
+    const r = 30 + rand() * 20;
     const groupX = Math.cos(theta) * r;
     const groupZ = Math.sin(theta) * r;
     const count = (dense ? 2 : 1) + Math.floor(rand() * 3);
     for (let i = 0; i < count && trees < stems.count && crowns + 6 <= foliage.count; i++) {
       const x = groupX + (rand() - 0.5) * 13;
       const z = groupZ + (rand() - 0.5) * 13;
-      const height = 3.2 + rand() * 5;
-      const radius = height * (0.18 + rand() * 0.11);
+      const height = 2.4 + rand() * 6.6;
+      const radius = height * (0.22 + rand() * 0.14);
       matrix.position.set(x, height * 0.38, z);
       matrix.scale.set(1, height * 0.76, 1);
       matrix.rotation.set(0, 0, (rand() - 0.5) * 0.035);
@@ -168,11 +230,11 @@ function distantTrees(dense: boolean) {
         const size = radius * (limb === 0 ? 1.05 : 0.52 + rand() * 0.28);
         matrix.position.set(
           x + Math.cos(angle) * offset,
-          height * (limb === 0 ? 0.8 : 0.54 + rand() * 0.31),
+          height * (limb === 0 ? 0.71 : 0.36 + rand() * 0.43),
           z + Math.sin(angle) * offset,
         );
         matrix.scale.set(size, size * (1.05 + rand() * 0.38), size);
-        matrix.rotation.set((rand() - 0.5) * 0.29, angle, (rand() - 0.5) * 0.29);
+        matrix.rotation.set(0, Math.atan2(x, z), (rand() - 0.5) * 0.75, "YXZ");
         matrix.updateMatrix();
         foliage.setMatrixAt(crowns, matrix.matrix);
         foliage.setColorAt(crowns++, hue.clone().multiplyScalar(0.78 + rand() * 0.42));
@@ -233,6 +295,12 @@ export function createOutdoorGround(bounds: THREE.Box3, options: GroundOptions =
     }),
     dense ? 7600 : 1550,
   );
+  field.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <normal_fragment_begin>",
+      "#include <normal_fragment_begin>\nif (!gl_FrontFacing) normal = -normal;",
+    );
+  };
   field.name = "Near-field grass tufts";
   field.receiveShadow = true;
   const rng = random(1701);

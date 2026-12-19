@@ -1,15 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type originalSpec from "../lib/house.json";
+import { sconces } from "./bedroom-fixtures";
 import { upperHeightAt } from "../lib/model.mjs";
 
 type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
 const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as const;
 
-export function createBedroomDetails(
-  spec: typeof originalSpec,
-  full: boolean,
-): {
+export function createBedroomDetails(spec: typeof originalSpec): {
   group: THREE.Group;
   lights: THREE.Group;
 } {
@@ -181,7 +179,12 @@ export function createBedroomDetails(
       const t = j / rows;
       for (let i = 0; i <= cols; i++) {
         const u = i / cols;
-        const wave = u * Math.PI * 2 * waves + phase + t * 0.31;
+        const wave =
+          u * Math.PI * 2 * waves +
+          phase +
+          t * 0.41 +
+          0.56 * Math.sin(u * 11 + phase + t) +
+          0.28 * Math.sin(u * 18 - t * 2);
         const fold = Math.sin(wave) + Math.sin(wave * 2 + 0.2) * 0.16;
         positions.push(
           THREE.MathUtils.lerp(start, end, u) + Math.sin(u * 15 + phase) * t * 0.012,
@@ -211,13 +214,15 @@ export function createBedroomDetails(
     roughness: 0.93,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.49,
+    emissive: 0xfff6e4,
+    emissiveIntensity: 0.56,
     depthWrite: false,
   });
   const curtainTop = Math.min(2.76, ceiling(windowR + 0.14, northFace + 0.2) - 0.095);
   curtain(
     "льняная штора слева",
-    windowL - 0.14,
+    windowL - 0.24,
     windowL + 0.13,
     curtainTop,
     0.09,
@@ -229,11 +234,11 @@ export function createBedroomDetails(
   curtain(
     "льняная штора справа",
     windowR - 0.1,
-    windowR + 0.085,
+    windowR + 0.25,
     curtainTop,
     0.09,
     northFace + 0.24,
-    3.8,
+    4.6,
     0.038,
     olive,
     0.4,
@@ -241,23 +246,23 @@ export function createBedroomDetails(
   curtain(
     "тюль слева",
     windowL + 0.02,
-    windowL + 0.31,
+    windowL + window.width * 0.5,
     curtainTop - 0.036,
     0.13,
     northFace + 0.183,
-    4.5,
-    0.016,
+    6,
+    0.019,
     sheer,
   );
   curtain(
     "тюль справа",
-    windowR - 0.28,
+    windowR - window.width * 0.5,
     windowR - 0.02,
     curtainTop - 0.036,
     0.13,
     northFace + 0.183,
-    4.5,
-    0.015,
+    6,
+    0.019,
     sheer,
     0.9,
   );
@@ -298,17 +303,33 @@ export function createBedroomDetails(
     plinth,
   );
 
-  const wallSconceZ = [0.86, 3.18];
+  const wallSconceZ = sconces.z;
   wallSconceZ.forEach((z, i) => {
-    box(`бра ${i + 1} · основание`, eastFace - 0.029, 1.39, z, 0.056, 0.54, 0.062, metal);
+    const arm = mesh(
+      `бра ${i + 1} · круглая розетка`,
+      new THREE.CylinderGeometry(0.066, 0.066, 0.081, 28),
+      metal,
+    );
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(eastFace - 0.041, sconces.y, z);
     box(
-      `бра ${i + 1} · матовый рассеиватель`,
-      eastFace - 0.06,
-      1.39,
+      `бра ${i + 1} · профиль`,
+      eastFace - 0.093,
+      sconces.y,
       z,
-      0.01,
-      0.43,
-      0.024,
+      0.026,
+      sconces.length,
+      0.022,
+      metal,
+    );
+    box(
+      `бра ${i + 1} · задний рассеиватель`,
+      eastFace - sconces.setback,
+      sconces.y,
+      z,
+      0.004,
+      sconces.length - 0.014,
+      0.016,
       glow,
       undefined,
       false,
@@ -357,16 +378,27 @@ export function createBedroomDetails(
       const a = railX[i - 1],
         b = railX[i];
       withSlope("чёрный трек", track(a, z, 0.038), track(b, z, 0.038), 0.046, 0.032, metal);
-      const inset = Math.min(0.13, (b - a) * 0.18);
+      const width = (b - a) * 0.28;
+      const mid = (a + b) / 2 + (b - a) * 0.09;
       withSlope(
         "вставка тёплого света",
-        track(a + inset, z, 0.065),
-        track(b - inset, z, 0.065),
-        0.03,
-        0.019,
+        track(mid - width / 2, z, 0.061),
+        track(mid + width / 2, z, 0.061),
+        0.024,
+        0.014,
         trackGlow,
       );
     }
+  }
+  for (const x of [railX[0], railX[railX.length - 1]]) {
+    withSlope(
+      "перемычка утопленного трека",
+      track(x, 1.32, 0.038),
+      track(x, 2.89, 0.038),
+      0.046,
+      0.032,
+      metal,
+    );
   }
   // Broad task light and soft backlighting use the fixture anchors above.
   function area(
@@ -391,19 +423,10 @@ export function createBedroomDetails(
     new THREE.Vector3(centre, curtainTop - 0.03, northFace + 0.34),
     new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
   );
+  // The receiving wall uses an irradiance atlas from the same finite strips.
+  // Fixtures face the wall; only a faint reflected fill should reach furniture.
   for (const z of wallSconceZ) {
-    if (!full) {
-      point("F2-BED · бра", eastFace - 0.32, 1.39, z, 0xffc283, 0.73, 1.28);
-      continue;
-    }
-    area(
-      0xffc182,
-      18,
-      0.096,
-      0.46,
-      new THREE.Vector3(eastFace - 0.24, 1.39, z),
-      new THREE.Vector3(eastFace, 1.39, z),
-    );
+    point("F2-BED · отражённый свет бра", eastFace - 0.21, sconces.y, z, 0xffc283, 0.16, 1.2);
   }
   function point(
     name: string,
