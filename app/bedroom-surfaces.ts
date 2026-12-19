@@ -10,6 +10,7 @@ const ROOM = "F2-BED";
 const PERIOD = 16;
 const BOARD = 0.095;
 const ROTATION = Math.SQRT1_2;
+const FINISH_LIFT = 0.0014;
 const oakUV = (x: number, z: number) => [
   ((x + z) * ROTATION) / (BOARD * PERIOD),
   ((z - x) * ROTATION) / (BOARD * PERIOD),
@@ -247,6 +248,15 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   const room = spec.rooms.find(({ id }) => id === ROOM);
   const accentX = room ? Math.max(...room.polygon.map(([x]) => x)) : Infinity;
   const overlays: { layer: THREE.Group; roomId: string; kind: string }[] = [];
+  const floorFaces = new Map<
+    string,
+    {
+      height: number;
+      overlay: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      standard: THREE.MeshStandardMaterial;
+      proposed: THREE.MeshStandardMaterial;
+    }
+  >();
   const mats = new Map<Finish, THREE.MeshStandardMaterial>();
   let plaster: ReturnType<typeof limewashTextures> | undefined;
   const owned = new Set<THREE.Texture>();
@@ -403,9 +413,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       if (originalCross.dot(normal) < 0) triangles.reverse();
       for (const p of triangles) {
         attrs.positions.push(
-          p.x + direction.x * 0.0014,
-          p.y + direction.y * 0.0014,
-          p.z + direction.z * 0.0014,
+          p.x + direction.x * FINISH_LIFT,
+          p.y + direction.y * FINISH_LIFT,
+          p.z + direction.z * FINISH_LIFT,
         );
         attrs.normals.push(normal.x, normal.y, normal.z);
         if (finish === "oak") {
@@ -434,7 +444,16 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
           lightUV.push(positions[i + 2] / wallChart.width, positions[i + 1] / wallChart.height);
         geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(lightUV, 2));
       }
-      const overlay = new THREE.Mesh(geometry, material(finish));
+      const proposed = material(finish);
+      const overlay = new THREE.Mesh(geometry, proposed);
+      if (kind === "room" && body.material instanceof THREE.MeshStandardMaterial) {
+        floorFaces.set(roomId, {
+          height: Math.max(...Array.from(limits.values(), (entry) => entry[1])) + FINISH_LIFT,
+          overlay,
+          standard: body.material,
+          proposed,
+        });
+      }
       overlay.name = `${roomId} ${finish}`;
       overlay.userData = {
         floor,
@@ -451,36 +470,95 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   }
 
   const seams: THREE.Mesh[] = [];
-  for (const patch of floorSeams(spec)) {
-    const slab = root.getObjectByName(patch.garage ? "GARAGE-SLAB" : `F${patch.floor}-SLAB`);
-    if (!slab) continue;
-    // Keep the fill below adjacent 12 mm room skins, but above the slab.
-    // The patches don't alter intersections used by dimensions or walking.
-    const y = (patch.garage ? spec.garage.floorOffset : 0) + 0.01;
+  const transitions: { common: THREE.Group; edited: THREE.Group; owners: [string, string] }[] = [];
+  const groups: THREE.Group[] = [];
+  const singleFinishes: { mesh: THREE.Mesh; owner: string }[] = [];
+  type Point = [number, number];
+  function makeSeam(
+    points: Point[],
+    y: number,
+    id: string,
+    floor: number,
+    garage: boolean,
+    parent: THREE.Object3D,
+  ) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute(
       "position",
       new THREE.Float32BufferAttribute(
-        patch.points.flatMap(([x, z]) => [x, y, z]),
+        points.flatMap(([x, z]) => [x, y, z]),
         3,
       ),
     );
     geometry.setAttribute(
       "uv",
       new THREE.Float32BufferAttribute(
-        patch.points.flatMap(([x, z]) => (patch.garage ? tileUV(x, z) : oakUV(x, z))),
+        points.flatMap(([x, z]) => (garage ? tileUV(x, z) : oakUV(x, z))),
         2,
       ),
     );
+    geometry.setAttribute(
+      "normal",
+      new THREE.Float32BufferAttribute(
+        points.flatMap(() => [0, 1, 0]),
+        3,
+      ),
+    );
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(geometry, material(patch.garage ? "garage-tile" : "oak"));
-    mesh.name = `Floor finish at ${patch.id}`;
-    mesh.userData = { floor: patch.floor, kind: "floor-finish" };
+    const mesh = new THREE.Mesh(geometry, material(garage ? "garage-tile" : "oak"));
+    mesh.name = `Floor finish at ${id}`;
+    mesh.userData = { floor, kind: "floor-finish" };
     mesh.receiveShadow = true;
     mesh.raycast = () => {};
-    slab.add(mesh);
+    parent.add(mesh);
     seams.push(mesh);
+    return mesh;
+  }
+  for (const patch of floorSeams(spec)) {
+    const slab = root.getObjectByName(patch.garage ? "GARAGE-SLAB" : `F${patch.floor}-SLAB`);
+    if (!slab) continue;
+    const owners = patch.owners;
+    const legacyY = (patch.garage ? spec.garage.floorOffset : 0) + 0.01;
+    const near = owners && floorFaces.get(owners[0]);
+    const far = owners?.length === 2 ? floorFaces.get(owners[1]) : undefined;
+    if (
+      !owners ||
+      !near ||
+      (owners.length === 2 && (!far || Math.abs(near.height - far.height) > 1e-6))
+    ) {
+      // Existing external reveals, garage step and garage gate keep their real level/coverage.
+      makeSeam(patch.points, legacyY, patch.id, patch.floor, patch.garage, slab);
+      continue;
+    }
+    const y = near.height;
+    if (owners.length !== 2) {
+      singleFinishes.push({
+        mesh: makeSeam(patch.points, y, patch.id, patch.floor, false, slab),
+        owner: owners[0],
+      });
+      continue;
+    }
+    const common = new THREE.Group();
+    const edited = new THREE.Group();
+    edited.visible = false;
+    slab.add(common, edited);
+    groups.push(common, edited);
+    const shared = makeSeam(patch.points, y, patch.id, patch.floor, false, common);
+    shared.userData.finishPart = "continuous";
+    // A real design choice gets a straight material boundary at the centre of
+    // the opening, with no lip or uncovered strip. Default oak uses one face.
+    const [a, b, c, d] = patch.points;
+    const midpoint = (p: Point, q: Point): Point => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    const m = midpoint(a, b),
+      n = midpoint(d, c);
+    for (const [i, points] of [
+      [a, m, n, d],
+      [m, b, c, n],
+    ].entries()) {
+      const strip = makeSeam(points, y, patch.id + ":" + owners[i], patch.floor, false, edited);
+      strip.userData.finishPart = "edited";
+    }
+    transitions.push({ common, edited, owners });
   }
 
   return {
@@ -489,17 +567,38 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       if (wall) wall.lightMapIntensity = lit ? 9.0 : 0;
     },
     apply(show: (roomId: string, surface: "floor" | "walls" | "ceiling") => boolean) {
-      for (const { layer, roomId, kind } of overlays)
-        layer.visible = show(
-          roomId,
-          kind === "room" ? "floor" : kind === "wall" ? "walls" : "ceiling",
+      for (const { layer, roomId, kind } of overlays) {
+        const face = kind === "room" ? floorFaces.get(roomId) : undefined;
+        if (face) {
+          // Keep the viewport floor plane flush if a design colour or the
+          // 3D selection is visible; re-use the actual edited base material.
+          layer.visible = true;
+          face.overlay.material = show(roomId, "floor") ? face.proposed : face.standard;
+        } else {
+          layer.visible = show(
+            roomId,
+            kind === "wall" ? "walls" : kind === "room" ? "floor" : "ceiling",
+          );
+        }
+      }
+      for (const { mesh, owner } of singleFinishes)
+        mesh.material = floorFaces.get(owner)!.overlay.material;
+      for (const { common, edited, owners } of transitions) {
+        common.visible = owners.every(
+          (id) => floorFaces.get(id)!.overlay.material === mats.get("oak"),
         );
+        edited.visible = !common.visible;
+        edited.children.forEach((face, i) => {
+          (face as THREE.Mesh).material = floorFaces.get(owners[i])!.overlay.material;
+        });
+      }
     },
     dispose() {
       for (const seam of seams) {
         seam.removeFromParent();
         seam.geometry.dispose();
       }
+      for (const group of groups) group.removeFromParent();
       for (const { layer } of overlays) {
         layer.removeFromParent();
         layer.traverse((object) => {
