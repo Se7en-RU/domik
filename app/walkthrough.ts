@@ -1,10 +1,9 @@
 import * as THREE from "three";
+import { WALK_EYE_HEIGHT as EYE, WALK_SPEED, WALK_QUICK_SPEED } from "./walk-settings.mjs";
 
-const EYE = 1.57;
 const RADIUS = 0.18;
 const STEP_UP = 0.24;
 const STEP_DOWN = 0.29;
-const speed = 2.15;
 const floors = new Set(["slab", "room", "stairs"]);
 const blockers = new Set(["wall", "stair-wall", "window", "rail"]);
 const keys = new Set([
@@ -255,7 +254,7 @@ export function createWalkthrough({ camera, canvas, root }: Options) {
         break;
       }
       const mag = Math.max(1, Math.hypot(forward, strafe));
-      const distance = dt * speed * (key("ShiftLeft", "ShiftRight") ? 1.5 : 1);
+      const distance = dt * (key("ShiftLeft", "ShiftRight") ? WALK_QUICK_SPEED : WALK_SPEED);
       const dx = ((-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * distance) / mag;
       const dz = ((-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * distance) / mag;
       if (dx || dz) {
