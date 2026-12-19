@@ -427,6 +427,52 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     );
   }
 
+  function cabinetFront(width: number, height: number, thickness: number, seed: number) {
+    // All cuts are within the original front's envelope. A stopped finger
+    // recess in the top edge replaces a painted line or stick-on handle.
+    const bevel = 0.0016;
+    const x = width / 2 - bevel;
+    const y = height / 2 - bevel;
+    const radius = 0.0025;
+    const grip = Math.min(0.073, x * 0.34);
+    const scoop = 0.0085;
+    const shoulder = 0.017;
+    const path = new THREE.Shape();
+    path.moveTo(-x + radius, -y);
+    path.lineTo(x - radius, -y);
+    path.quadraticCurveTo(x, -y, x, -y + radius);
+    path.lineTo(x, y - radius);
+    path.quadraticCurveTo(x, y, x - radius, y);
+    path.lineTo(grip + shoulder, y);
+    path.bezierCurveTo(grip + 0.004, y, grip + 0.003, y - scoop, grip - 0.009, y - scoop);
+    path.lineTo(-grip + 0.009, y - scoop);
+    path.bezierCurveTo(-grip - 0.003, y - scoop, -grip - 0.004, y, -grip - shoulder, y);
+    path.lineTo(-x + radius, y);
+    path.quadraticCurveTo(-x, y, -x, y - radius);
+    path.lineTo(-x, -y + radius);
+    path.quadraticCurveTo(-x, -y, -x + radius, -y);
+    path.closePath();
+
+    const geometry = new THREE.ExtrudeGeometry(path, {
+      depth: thickness - bevel * 2,
+      bevelEnabled: true,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelSegments: 2,
+      steps: 1,
+      curveSegments: 5,
+    });
+    geometry.translate(0, 0, bevel - thickness / 2);
+    const p = geometry.getAttribute("position");
+    const uv = geometry.getAttribute("uv");
+    // Match the veneer at the face and the visible chamfer. The texture's
+    // metric direction continues across the long edges; no per-piece stretch.
+    for (let i = 0; i < p.count; i++) {
+      uv.setXY(i, seed + p.getX(i), seed * 0.43 + p.getY(i) + p.getZ(i) * 0.42);
+    }
+    return geometry;
+  }
+
   function init(id: string) {
     const data = spec.furniture.items.find((item) => item.id === id && item.roomId === "F2-BED");
     if (!data) return;
@@ -584,20 +630,23 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       d = data.size[2];
     a.rotation.y = -Math.PI / 2;
     const y = data.size[1];
-    rounded(a, "Floating oak case", w, 0.185, d, 0.012, oak, 0, y - 0.093, 0);
-    rounded(
+    // Lower segment count is enough for the fine, finished case edge.
+    const carcass = new RoundedBoxGeometry(w, 0.185, d, 3, 0.006);
+    meterUV(carcass, w, 0.185, d, 0.07 * (a.position.x + a.position.z));
+    add(a, "Floating oak case", carcass, oak, 0, y - 0.093, 0);
+    // Keep a deeper narrow shadow behind the inset face. Only the reveal
+    // and stopped pull expose it, not a wide flat-painted border.
+    const well = new RoundedBoxGeometry(w * 0.927, 0.129, 0.006, 1, 0.0022);
+    add(a, "Recessed drawer reveal", well, dark, 0, y - 0.092, d / 2 + 0.0019);
+    add(
       a,
-      "Recessed drawer reveal",
-      w * 0.935,
-      0.138,
-      0.01,
-      0.004,
-      dark,
+      "Oak drawer",
+      cabinetFront(w * 0.915, 0.119, 0.017, 0.07 * (a.position.x + a.position.z)),
+      oak,
       0,
-      y - 0.098,
-      d / 2 - 0.0005,
+      y - 0.091,
+      d / 2 + 0.007,
     );
-    rounded(a, "Oak drawer", w * 0.915, 0.119, 0.017, 0.007, oak, 0, y - 0.091, d / 2 + 0.007);
     if (n === 1) {
       const profile = [
         [0, 0],
