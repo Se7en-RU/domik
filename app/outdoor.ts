@@ -104,6 +104,16 @@ function bladeGeometry() {
   return geometry;
 }
 
+// A shallow procedural landform for parallax, not a reconstruction of the lot.
+// Keep the full house apron and the grass-detail band at their existing level.
+function backdropHeight(x: number, z: number) {
+  const distance = Math.hypot(x, z);
+  const falloff = THREE.MathUtils.smoothstep(distance, 18, 64);
+  const rise = noise(x * 0.022 + 44, z * 0.024 + 31);
+  const roll = noise(x * 0.045 + 25, z * 0.039 + 81);
+  return falloff * (0.25 + 2.8 * rise + 0.75 * roll);
+}
+
 // Generic scenery only: a distant, broken tree line gives glazing a useful
 // daylight backdrop without implying a surveyed landscape or filling the yard.
 function distantTrees(dense: boolean) {
@@ -200,44 +210,59 @@ function distantTrees(dense: boolean) {
   group.name = "Placeholder distant landscape";
   group.add(stems, foliage);
   const matrix = new THREE.Object3D();
-  const cool = new THREE.Color("#486944");
-  const warm = new THREE.Color("#a5aa70");
+  const cool = new THREE.Color("#4b694c");
+  const warm = new THREE.Color("#92936c");
+  const distant = new THREE.Color("#657c78");
   const hue = new THREE.Color();
   let crowns = 0;
   let trees = 0;
-  for (let sector = 0; sector < 36; sector++) {
-    // Uneven angular groups, open vistas and different distance layers.
-    if (rand() < 0.08) continue;
-    const theta = ((sector + rand() * 0.8) * Math.PI) / 18;
-    const r = 30 + rand() * 20;
-    const groupX = Math.cos(theta) * r;
-    const groupZ = Math.sin(theta) * r;
-    const count = (dense ? 2 : 1) + Math.floor(rand() * 3);
-    for (let i = 0; i < count && trees < stems.count && crowns + 6 <= foliage.count; i++) {
-      const x = groupX + (rand() - 0.5) * 13;
-      const z = groupZ + (rand() - 0.5) * 13;
-      const height = 2.4 + rand() * 6.6;
-      const radius = height * (0.22 + rand() * 0.14);
-      matrix.position.set(x, height * 0.38, z);
-      matrix.scale.set(1, height * 0.76, 1);
-      matrix.rotation.set(0, 0, (rand() - 0.5) * 0.035);
-      matrix.updateMatrix();
-      stems.setMatrixAt(trees++, matrix.matrix);
-      hue.copy(cool).lerp(warm, rand() * 0.75);
-      for (let limb = 0; limb < 6; limb++) {
-        const angle = limb * 2.4 + rand() * 0.55;
-        const offset = limb === 0 ? 0 : radius * (0.38 + rand() * 0.48);
-        const size = radius * (limb === 0 ? 1.05 : 0.52 + rand() * 0.28);
-        matrix.position.set(
-          x + Math.cos(angle) * offset,
-          height * (limb === 0 ? 0.71 : 0.36 + rand() * 0.43),
-          z + Math.sin(angle) * offset,
-        );
-        matrix.scale.set(size, size * (1.05 + rand() * 0.38), size);
-        matrix.rotation.set(0, Math.atan2(x, z), (rand() - 0.5) * 0.75, "YXZ");
+  // The near belt has deliberate openings; more continuous woodland sits
+  // behind it at a different parallax depth. Both belts share the original
+  // instanced draw calls and caps. The far layer inherits the scene's haze.
+  for (const [layer, sectors, inner, outer] of [
+    [0, 17, 25, 40],
+    [1, 21, 49, 70],
+  ]) {
+    for (let sector = 0; sector < sectors; sector++) {
+      const theta = ((sector + rand() * 0.62) * Math.PI * 2) / sectors;
+      const groupDensity = Math.sin(theta * 3 + 0.43) * 0.19 + 0.72;
+      if (layer === 0 && rand() > groupDensity) continue;
+      const distance = THREE.MathUtils.lerp(inner, outer, rand());
+      const groupX = Math.cos(theta) * distance;
+      const groupZ = Math.sin(theta) * distance;
+      const count = (dense ? 2 : 1) + Math.floor(rand() * 2);
+      const sprays = layer === 0 ? 6 : 5;
+      for (let i = 0; i < count && trees < stems.count && crowns + sprays <= foliage.count; i++) {
+        const x = groupX + (rand() - 0.5) * 9;
+        const z = groupZ + (rand() - 0.5) * 9;
+        const foot = backdropHeight(x, z) - 0.07;
+        const height = layer === 0 ? 3.2 + rand() * 4.7 : 4.1 + rand() * 5.3;
+        const radius = height * (0.21 + rand() * 0.11);
+        const heading = Math.atan2(x, z);
+        matrix.position.set(x, foot + height * 0.38, z);
+        matrix.scale.set(1, height * 0.76, 1);
+        matrix.rotation.set(0, 0, (rand() - 0.5) * 0.035);
         matrix.updateMatrix();
-        foliage.setMatrixAt(crowns, matrix.matrix);
-        foliage.setColorAt(crowns++, hue.clone().multiplyScalar(0.78 + rand() * 0.42));
+        stems.setMatrixAt(trees++, matrix.matrix);
+        hue
+          .copy(cool)
+          .lerp(warm, rand() * 0.68)
+          .lerp(distant, layer * 0.41);
+        for (let limb = 0; limb < sprays; limb++) {
+          const angle = limb * 2.4 + rand() * 0.63;
+          const offset = limb === 0 ? 0 : radius * (0.4 + rand() * 0.48);
+          const size = radius * (limb === 0 ? 1.04 : 0.52 + rand() * 0.27);
+          matrix.position.set(
+            x + Math.cos(angle) * offset,
+            foot + height * (limb === 0 ? 0.71 : 0.37 + rand() * 0.42),
+            z + Math.sin(angle) * offset,
+          );
+          matrix.scale.set(size, size * (1.01 + rand() * 0.31), size);
+          matrix.rotation.set(0, heading + (rand() - 0.5) * 0.43, (rand() - 0.5) * 0.62, "YXZ");
+          matrix.updateMatrix();
+          foliage.setMatrixAt(crowns, matrix.matrix);
+          foliage.setColorAt(crowns++, hue.clone().multiplyScalar(0.82 + rand() * 0.35));
+        }
       }
     }
   }
@@ -263,9 +288,18 @@ export function createOutdoorGround(bounds: THREE.Box3, options: GroundOptions =
   const coords = baseGeometry.attributes.position;
   const colors = new Float32Array(coords.count * 3);
   for (let i = 0; i < coords.count; i++) {
-    lawnTint(coords.getX(i) + center.x, coords.getZ(i) + center.z, green);
+    const x = coords.getX(i),
+      z = coords.getZ(i);
+    coords.setY(i, backdropHeight(x, z));
+    lawnTint(x + center.x, z + center.z, green);
+    // More muted distant grass separates the foreground blades from the trees.
+    const distance = THREE.MathUtils.smoothstep(Math.hypot(x, z), 17, 65);
+    const average = green.r * 0.25 + green.g * 0.65 + green.b * 0.1;
+    green.r = THREE.MathUtils.lerp(green.r, average * 0.92, distance * 0.22);
+    green.b = THREE.MathUtils.lerp(green.b, average * 0.92, distance * 0.37);
     green.toArray(colors, i * 3);
   }
+  baseGeometry.computeVertexNormals();
   baseGeometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   const map = createLawnDetail(dense ? 128 : 64);
   map.repeat.set(extent / 2.9, extent / 2.9);

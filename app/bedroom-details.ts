@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
 import { sconces } from "./bedroom-fixtures";
 import { upperHeightAt } from "../lib/model.mjs";
@@ -40,10 +41,11 @@ export function createBedroomDetails(spec: typeof originalSpec): {
   const consoleOak = new THREE.MeshStandardMaterial({ color: 0x9d7355, roughness: 0.56 });
   const screen = new THREE.MeshPhysicalMaterial({
     color: 0x13181c,
-    roughness: 0.29,
-    metalness: 0.09,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.27,
+    roughness: 0.41,
+    metalness: 0,
+    specularIntensity: 0.44,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.46,
   });
   const glow = new THREE.MeshStandardMaterial({
     color: 0xffe6af,
@@ -214,10 +216,13 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     roughness: 0.93,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.49,
+    // Keep the fabric visibly in front of the window without replacing the
+    // view with a uniformly glowing veil. Its pleats are a single thin sheet.
+    opacity: 0.34,
     emissive: 0xfff6e4,
-    emissiveIntensity: 0.56,
+    emissiveIntensity: 0.16,
     depthWrite: false,
+    forceSinglePass: true,
   });
   const curtainTop = Math.min(2.76, ceiling(windowR + 0.14, northFace + 0.2) - 0.095);
   curtain(
@@ -305,23 +310,29 @@ export function createBedroomDetails(spec: typeof originalSpec): {
 
   const wallSconceZ = sconces.z;
   wallSconceZ.forEach((z, i) => {
-    const arm = mesh(
-      `бра ${i + 1} · круглая розетка`,
-      new THREE.CylinderGeometry(0.066, 0.066, 0.081, 28),
+    const mount = mesh(
+      `бра ${i + 1} · настенное основание`,
+      new THREE.CylinderGeometry(sconces.mountingRadius, sconces.mountingRadius, 0.016, 24),
       metal,
     );
-    arm.rotation.z = Math.PI / 2;
-    arm.position.set(eastFace - 0.041, sconces.y, z);
+    mount.rotation.z = Math.PI / 2;
+    mount.position.set(eastFace - 0.011, sconces.y, z);
     box(
-      `бра ${i + 1} · профиль`,
-      eastFace - 0.093,
+      `бра ${i + 1} · скрытый крепёж`,
+      eastFace - 0.048,
       sconces.y,
       z,
-      0.026,
-      sconces.length,
-      0.022,
+      0.063,
+      0.028,
+      0.021,
       metal,
     );
+    const profile = mesh(
+      `бра ${i + 1} · профиль`,
+      new RoundedBoxGeometry(0.026, sconces.length, 0.022, 1, 0.0025),
+      metal,
+    );
+    profile.position.set(eastFace - 0.093, sconces.y, z);
     box(
       `бра ${i + 1} · задний рассеиватель`,
       eastFace - sconces.setback,

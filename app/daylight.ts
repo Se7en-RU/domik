@@ -18,6 +18,7 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uZenith;
   uniform vec3 uHorizon;
   uniform vec3 uGround;
+  uniform sampler2D uClouds;
   void main() {
     vec3 ray = normalize(vDirection);
     float elevation = clamp(ray.y, 0.0, 1.0);
@@ -26,6 +27,13 @@ const fragmentShader = /* glsl */ `
     vec3 rgb = mix(uHorizon, uZenith, pow(elevation, 0.43));
     rgb += vec3(0.27, 0.17, 0.075) * pow(towardSun, 13.0) * (1.0 - 0.4 * elevation);
     rgb += vec3(1.0, 0.68, 0.31) * 0.6 * pow(towardSun, 160.0);
+    // One mip-filtered read of infinitely distant haze; never follows camera
+    // position or appears as a plane stuck to the glazing.
+    vec2 cloudUv = ray.xz * (0.29 / (elevation + 0.23)) + vec2(0.37, 0.23);
+    float vapor = texture2D(uClouds, cloudUv).r;
+    float cloud = smoothstep(0.43, 0.71, vapor) * smoothstep(0.005, 0.19, elevation);
+    vec3 litVapor = mix(vec3(0.78, 0.85, 0.93), vec3(0.97, 0.91, 0.83), towardSun * 0.42);
+    rgb = mix(rgb, litVapor, cloud * 0.53);
     vec3 below = mix(uHorizon * 0.82, uGround, smoothstep(0.0, 0.48, -ray.y));
     rgb = mix(below, rgb, smoothstep(-0.027, 0.025, ray.y));
     // Angular solar diameter is roughly half a degree.
@@ -36,6 +44,48 @@ const fragmentShader = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+
+// A small periodic value-noise atlas generated once. It contains no photo or
+// environmental asset; the shader samples it with hardware mip filtering.
+function makeClouds() {
+  const size = 128;
+  const pixels = new Uint8Array(size * size);
+  function hash(x: number, y: number) {
+    let n = Math.imul(x + 271, 1597334677) ^ Math.imul(y + 911, 3812015801);
+    n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+    return ((n ^ (n >>> 15)) >>> 0) / 4294967296;
+  }
+  function octave(u: number, v: number, nx: number, ny: number) {
+    const x = Math.floor(u * nx),
+      y = Math.floor(v * ny);
+    const rx = THREE.MathUtils.smoothstep(u * nx - x, 0, 1);
+    const ry = THREE.MathUtils.smoothstep(v * ny - y, 0, 1);
+    const at = (i: number, j: number) => hash((i % nx) + nx * 3, (j % ny) + ny * 7);
+    return THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(at(x, y), at(x + 1, y), rx),
+      THREE.MathUtils.lerp(at(x, y + 1), at(x + 1, y + 1), rx),
+      ry,
+    );
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size,
+        v = (y + 0.5) / size;
+      pixels[y * size + x] = Math.round(
+        255 *
+          (0.59 * octave(u, v, 4, 7) + 0.28 * octave(u, v, 8, 14) + 0.13 * octave(u, v, 16, 28)),
+      );
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, size, size, THREE.RedFormat);
+  texture.name = "Procedural cloud coverage";
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 // Low-frequency HDR radiance, not a second sun. A broad sky glow produces
 // area-sized reflections on glazing, satin paint and tile, while the actual
@@ -143,6 +193,7 @@ export function createDaylight(
   } catch (error) {
     console.warn("Daylight environment not available", error);
   }
+  const clouds = makeClouds();
   const skyGeometry = new THREE.SphereGeometry(1, 32, 16);
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
@@ -150,6 +201,7 @@ export function createDaylight(
       uZenith: { value: new THREE.Color(0x427fc0) },
       uHorizon: { value: new THREE.Color(0xd3e5ef) },
       uGround: { value: new THREE.Color(0x8d9688) },
+      uClouds: { value: clouds },
     },
     vertexShader,
     fragmentShader,
@@ -249,6 +301,7 @@ export function createDaylight(
       scene.environmentIntensity = prior.environmentIntensity;
       interior?.dispose();
       environment?.dispose();
+      clouds.dispose();
       skyGeometry.dispose();
       skyMaterial.dispose();
       sun.shadow.dispose();
