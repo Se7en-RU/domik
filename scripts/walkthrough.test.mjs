@@ -4,6 +4,7 @@ import originalSpec from "../lib/house.json" with { type: "json" };
 import * as THREE from "three";
 import { buildHouse } from "../lib/model.mjs";
 import { stairLayout } from "../lib/layout.mjs";
+import { createAsBuiltStairLights } from "../app/as-built-stair-lights.mjs";
 import { createWalkthrough } from "../app/walkthrough.ts";
 import {
   WALK_EYE_HEIGHT,
@@ -114,8 +115,9 @@ test("keyboard and touch share a natural stride, Shift is faster, and walls stil
   });
 });
 
-test("measured stair still supports both flights, landing and return", () => {
-  const { root } = buildHouse(originalSpec);
+test("measured stair still supports both flights, landing and return with the observed leads", () => {
+  const { root, floors } = buildHouse(originalSpec);
+  floors[1].add(createAsBuiltStairLights(originalSpec));
   const stair = stairLayout(originalSpec);
   const lowerZ = stair.lowerZ + stair.lowerWidth / 2;
   const upperZ = stair.upperZ + stair.upperWidth / 2;
