@@ -13,6 +13,7 @@ import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
 import { createDaylight } from "./daylight";
 import { createWindowLighting, type WindowEmitter } from "./window-light";
+import { configureThinGlazing } from "./window-glazing";
 import { createAmbientOcclusion } from "./ambient-occlusion";
 import { configureHouseMaterial } from "./realistic-materials";
 import { createOutdoorGround } from "./outdoor";
@@ -1022,16 +1023,8 @@ function Scene({
         if (o.userData.kind === "room") rooms.push(o);
         // Glazing should admit sunlight; opaque frames still project shadows.
         o.material = o.material.clone();
-        if (o.userData.kind === "window" && o.name === o.userData.openingId) {
-          // The thin pane transmits direct light. Keep specular reflections,
-          // without projecting a second opaque patch of sunlight onto glass.
-          o.castShadow = o.receiveShadow = false;
-          o.material.color.set(0x142533);
-          o.material.roughness = 0.08;
-          o.material.metalness = 0.92;
-          o.material.opacity = 0.105;
-          o.material.side = THREE.FrontSide;
-        }
+        if (o.userData.kind === "window" && o.name === o.userData.openingId)
+          configureThinGlazing(o);
         if (o.userData.kind === "room") {
           const id = String(o.userData.roomId);
           // Display materials only. The measured JSON and GLB remain unchanged.

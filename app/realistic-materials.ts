@@ -189,12 +189,14 @@ const pattern: Record<ArchitecturalFinish, string> = {
   `,
   plaster: /* glsl */ `
     vec2 p = domikSurface(vDomikWorld);
-    float trowel = domikNoise(vec2(p.x * 3.3, p.y * 4.8 + 0.21 * sin(p.x)));
-    float relief = domikFilteredNoise(vec2(p.x * 29.0, p.y * 43.0));
-    float stipple = texture2D(uDomikMicro, p * vec2(3.0, 3.4)).g - 0.5;
-    domikAlbedo = 1.0 + (trowel - 0.5) * 0.063 + (relief - 0.5) * 0.047 + stipple * 0.024;
-    domikHeight = (relief - 0.5) * 0.00093 + stipple * 0.00087;
-    domikRough = (trowel - 0.5) * 0.09 + (relief - 0.5) * 0.045 + stipple * 0.14;
+    // Subtle 25–40 cm trowel variation over a much finer painted mineral grain.
+    // Less than a millimetre of relief; do not make a smooth wall read as stucco.
+    float trowel = domikNoise(vec2(p.x * 2.8, p.y * 4.1 + 0.16 * sin(p.x)));
+    float relief = domikFilteredNoise(vec2(p.x * 31.0, p.y * 41.0));
+    float stipple = texture2D(uDomikMicro, p * vec2(5.1, 5.3)).g - 0.5;
+    domikAlbedo = 1.0 + (trowel - 0.5) * 0.041 + (relief - 0.5) * 0.023 + stipple * 0.015;
+    domikHeight = (relief - 0.5) * 0.00031 + stipple * 0.00022;
+    domikRough = (trowel - 0.5) * 0.056 + (relief - 0.5) * 0.028 + stipple * 0.10;
   `,
 };
 

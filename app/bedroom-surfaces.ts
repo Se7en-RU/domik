@@ -75,6 +75,8 @@ function oakTextures() {
   const color = new Uint8Array(size * size * 4);
   const rough = new Uint8Array(color.length);
   const height = new Float32Array(size * size);
+  const directionSize = 384;
+  const direction = new Uint8Array(directionSize * directionSize * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const u = ((px + 0.5) * PERIOD) / size,
@@ -92,8 +94,8 @@ function oakTextures() {
       const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 19;
       const warm = (hash(i + 73, j - 13) - 0.5) * 18;
       const seam = Math.min(run, 4 - run, width, 1 - width);
-      const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.004, 0.025);
-      const bevel = 1 - THREE.MathUtils.smoothstep(seam, 0.011, 0.051);
+      const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.006, 0.032);
+      const bevel = 1 - THREE.MathUtils.smoothstep(seam, 0.015, 0.057);
       const kink = (noise(run * 0.78, width * 2.8, salt) - 0.5) * 0.15;
       const knotX = 0.38 + hash(i, j + 141) * 3.2;
       const knotY = 0.18 + hash(i + 111, j) * 0.64;
@@ -114,17 +116,17 @@ function oakTextures() {
         4 * rings;
       const k = py * size + px,
         offset = k * 4;
-      const joinDark = 17 * joint + 4 * bevel;
+      const joinDark = 12 * joint + 4 * bevel;
       color.set(
         [
-          190 + boardColor * 1.28 + warm * 0.35 + grain * 1.22 - joinDark,
-          143 + boardColor + grain * 1.22 - joinDark,
-          91 + boardColor * 0.85 - warm * 0.73 + grain - joinDark * 0.82,
+          194 + boardColor * 1.28 + warm * 0.35 + grain * 1.22 - joinDark,
+          152 + boardColor + grain * 1.22 - joinDark,
+          102 + boardColor * 0.85 - warm * 0.73 + grain - joinDark * 0.82,
           255,
         ],
         offset,
       );
-      const roughness = Math.round(187 + 26 * seed + 15 * (annual - 0.5) + 32 * joint);
+      const roughness = Math.round(175 + 31 * seed + 17 * (annual - 0.5) + 38 * joint);
       rough.set([roughness, roughness, roughness, 255], offset);
       height[k] =
         (annual - 0.5) * 0.047 +
@@ -134,10 +136,31 @@ function oakTextures() {
         joint * 0.064;
     }
   }
+  // Three encodes the anisotropy direction in RG. Derive it from the same
+  // herringbone cell as the grain; reduce the strength around each board edge.
+  for (let y = 0; y < directionSize; y++) {
+    for (let x = 0; x < directionSize; x++) {
+      const u = ((x + 0.5) * PERIOD) / directionSize;
+      const v = ((y + 0.5) * PERIOD) / directionSize;
+      const i = Math.floor(u),
+        j = Math.floor(v);
+      const n = (i + j) % 8;
+      const horizontal = n < 4;
+      const run = horizontal ? n + u - i : n - 4 + v - j;
+      const width = horizontal ? v - j : u - i;
+      const seam = Math.min(run, 4 - run, width, 1 - width);
+      const strength = THREE.MathUtils.smoothstep(seam, 0.012, 0.11) * 224;
+      direction.set(
+        [horizontal ? 255 : 128, horizontal ? 128 : 255, strength, 255],
+        (x + y * directionSize) * 4,
+      );
+    }
+  }
   return {
     map: texture(color, size, true),
     roughnessMap: texture(rough, size),
-    normalMap: normalTexture(height, size, 4.2),
+    normalMap: normalTexture(height, size, 3.7),
+    anisotropyMap: texture(direction, directionSize),
   };
 }
 
@@ -173,23 +196,35 @@ function garageTextures() {
 function limewashTextures() {
   const size = 256;
   const cloud = new Uint8Array(size * size * 4);
+  const scatter = new Uint8Array(cloud.length);
   const height = new Float32Array(size * size);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const u = i / size,
-        v = j / size;
-      const broad = noise(u * 5, v * 5, 13, 5);
-      const brush = noise(u * 14 + (broad - 0.5) * 0.66, v * 14, 63, 14);
-      const speckle = noise(u * 66, v * 66, 26, 66);
-      const grit = hash(i, j);
+      const u = i / size;
+      const v = j / size;
+      const mineral = noise(u * 5, v * 5, 13, 5);
+      const pass = noise(
+        u * 16 + (mineral - 0.5) * 0.75,
+        v * 16 + 0.4 * Math.sin(u * Math.PI * 2),
+        63,
+        16,
+      );
+      const dust = noise(u * 68, v * 68, 26, 68);
       const k = i + j * size;
-      // Hand-trowelled finish, not cloudy marble. Most variation is at grain scale.
-      const tone = 240 + (broad - 0.5) * 7 + (brush - 0.5) * 7 + (speckle - 0.5) * 6;
-      cloud.set([tone + 3, tone + 1, tone - 3, 255], k * 4);
-      height[k] = (brush - 0.5) * 0.013 + (speckle - 0.5) * 0.026 + (grit - 0.5) * 0.008;
+      // Variation from material and trowel density is mostly in the broad
+      // rough lobe, not dark, high-contrast procedural stains on the wall.
+      const tone = 244 + (mineral - 0.5) * 3.5 + (dust - 0.5) * 3.0;
+      const matte = 241 + (pass - 0.5) * 11 + (mineral - 0.5) * 7;
+      cloud.set([tone + 1, tone, tone - 1.8, 255], k * 4);
+      scatter.set([0, matte, 0, 255], k * 4);
+      height[k] = (pass - 0.5) * 0.015 + (dust - 0.5) * 0.019;
     }
   }
-  return { map: texture(cloud, size, true), normalMap: normalTexture(height, size, 2.4) };
+  return {
+    map: texture(cloud, size, true),
+    roughnessMap: texture(scatter, size),
+    normalMap: normalTexture(height, size, 1.75),
+  };
 }
 
 function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: boolean) {
@@ -240,12 +275,15 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     if (finish === "oak") {
       const maps = oakTextures();
       for (const map of Object.values(maps)) owned.add(map);
-      source = new THREE.MeshStandardMaterial({
+      source = new THREE.MeshPhysicalMaterial({
         ...maps,
         color: 0xffffff,
         metalness: 0,
-        roughness: 0.86,
-        normalScale: new THREE.Vector2(0.58, 0.58),
+        roughness: 0.91,
+        anisotropy: 0.32,
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.69,
+        normalScale: new THREE.Vector2(0.54, 0.54),
         side: THREE.DoubleSide,
       });
     } else if (finish === "garage-tile") {
@@ -264,9 +302,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       }
       source = new THREE.MeshStandardMaterial({
         ...plaster,
-        color: finish === "olive" ? 0x717857 : finish === "ceiling" ? 0xfffff5 : 0xfff6e5,
+        color: finish === "olive" ? 0x70775a : finish === "ceiling" ? 0xfffff5 : 0xfff7eb,
         roughness: 0.98,
-        normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.12 : 0.36),
+        normalScale: new THREE.Vector2().setScalar(finish === "ceiling" ? 0.09 : 0.27),
         side: THREE.DoubleSide,
       });
     }

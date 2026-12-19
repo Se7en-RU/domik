@@ -4,95 +4,114 @@ import type originalSpec from "../lib/house.json";
 
 type Spec = typeof originalSpec;
 
-function texture(kind: "oak" | "cloth") {
-  const size = 128;
-  const pixels = new Uint8Array(size * size * 4);
-  const organic = (u: number, v: number) => {
-    const grain =
-      2 * Math.PI * u + 0.075 * Math.sin(2 * Math.PI * v) + 0.023 * Math.cos(6 * Math.PI * v);
-    return (
-      0.5 * Math.sin(17 * grain) +
-      0.2 * Math.sin(38 * grain + Math.cos(4 * Math.PI * v)) +
-      0.17 * Math.cos(8 * grain + 2 * Math.cos(2 * Math.PI * v))
-    );
-  };
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const o = 4 * (y * size + x);
-      const n = Math.sin((x + 1) * 112.3 + (y + 3) * 56.9) * 97987.7;
-      const noise = n - Math.floor(n) - 0.5;
-      const value =
-        kind === "oak"
-          ? 210 + 22 * organic(x / size, y / size) + 5 * noise
-          : 145 +
-            29 *
-              Math.sin((2 * Math.PI * x) / 8) *
-              (0.65 + 0.35 * Math.cos((2 * Math.PI * y) / 16)) +
-            15 * Math.cos((2 * Math.PI * y) / 4) +
-            22 * noise;
-      pixels[o] = value;
-      pixels[o + 1] = kind === "oak" ? value * 0.91 : value;
-      pixels[o + 2] = kind === "oak" ? value * 0.79 : value;
-      pixels[o + 3] = 255;
-    }
-  }
-  const map = new THREE.DataTexture(pixels, size, size);
+const tau = 2 * Math.PI;
+const fract = (x: number) => x - Math.floor(x);
+
+function materialTexture(data: Uint8Array, size: number, colour = false) {
+  const map = new THREE.DataTexture(data, size, size);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
-  if (kind === "oak") map.colorSpace = THREE.SRGBColorSpace;
-  else map.repeat.set(3, 3);
+  map.anisotropy = 8;
+  map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   map.needsUpdate = true;
   return map;
 }
 
-/** Repeatable interlaced yarn: a tight linen relief or a larger braided knit. */
+/** The fabric atlases are parameterised in metres, not fitted to each cushion. */
 function wovenFabric(knitted: boolean) {
-  const size = 192;
-  const relief = new Uint8Array(size * size * 4);
-  const yarn = new Uint8Array(size * size * 4);
+  const size = 256;
+  const detail = new Uint8Array(size * size * 4);
+  const yarn = new Uint8Array(detail.length);
+  const pitch = knitted ? [0.105, 0.112] : [0.084, 0.089];
+  const count = knitted ? [26, 22] : [48, 56];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const px = x / size;
-      const py = y / size;
-      const tau = 2 * Math.PI;
-      const pilosity = Math.sin((x + 5.13) * 112.3 + (y + 3.64) * 56.9) * 97987.7;
-      const fleck = pilosity - Math.floor(pilosity) - 0.5;
-      const warp = tau * (px * (knitted ? 13 : 29));
-      const weft = tau * (py * (knitted ? 18 : 37));
-      const crossing = Math.cos(warp * 2 + 0.67 * Math.cos(weft)) * Math.cos(weft * 0.5);
-      // Crossing yarn tracks create a woven chevron without high-contrast dots.
+      const px = (x + 0.5) / size;
+      const py = (y + 0.5) / size;
+      const jitter = fract(Math.sin((x + 7) * 112.3 + (y + 3) * 56.9) * 97987.7) - 0.5;
+      const warp = tau * (px * count[0] + 0.21 * Math.sin(py * tau * 3 + px * tau));
+      const weft = tau * (py * count[1] + 0.18 * Math.sin(px * tau * 2 - py * tau));
+      const over = 0.5 + 0.5 * Math.cos(warp / 2) * Math.cos(weft / 2);
+      const loop = Math.cos(warp + 0.83 * Math.cos(weft));
       const braid =
-        Math.cos(2 * warp + Math.sin(weft) * 0.86) * 0.53 +
-        0.14 * Math.cos(2 * warp - Math.sin(weft) * 0.86) +
-        0.1 * Math.cos(weft);
-      const pattern = knitted
-        ? braid
-        : 0.38 * crossing + 0.28 * Math.cos(warp) + 0.22 * Math.cos(weft);
-      const p = (y * size + x) * 4;
-      const bump = 142 + 74 * pattern + fleck * 24;
-      const nap =
-        Math.sin((3 * warp) / (knitted ? 13 : 29) + 1.8 * Math.sin(py * tau * 2)) *
-        Math.cos(px * tau * 5 - py * tau * 3);
-      const tone = 232 + (knitted ? 17 : 14) * pattern + fleck * 11 + nap * 5;
-      relief.set([bump, bump, bump, 255], p);
-      yarn.set([tone, tone, tone, 255], p);
+        0.58 * loop + 0.22 * Math.cos(warp - 0.64 * Math.cos(weft)) + 0.2 * Math.cos(weft);
+      const plain = over * Math.cos(warp) + (1 - over) * Math.cos(weft);
+      const profile = knitted ? braid : plain;
+      const dye =
+        0.59 *
+          Math.sin(px * tau * 4 + 0.55 * Math.cos(py * tau * 2)) *
+          Math.sin(py * tau * 5 - px * tau * 3) +
+        0.41 * Math.cos(px * tau * 7 + py * tau * 3);
+      const tone = 244 + profile * (knitted ? 9 : 5) + 1.8 * dye + 1.9 * jitter;
+      const rough = 228 + 10 * dye - (knitted ? 3 : 7) * profile;
+      const offset = (y * size + x) * 4;
+      yarn.set([tone, tone, tone, 255], offset);
+      detail.set([128 + 49 * profile + 5 * jitter, rough, 0, 255], offset);
     }
   }
-  const mapOf = (data: Uint8Array, srgb: boolean) => {
-    const map = new THREE.DataTexture(data, size, size);
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.generateMipmaps = true;
-    map.minFilter = THREE.LinearMipmapLinearFilter;
-    map.magFilter = THREE.LinearFilter;
-    map.anisotropy = 4;
-    map.repeat.set(knitted ? 4 : 3, knitted ? 4 : 3);
-    if (srgb) map.colorSpace = THREE.SRGBColorSpace;
-    map.needsUpdate = true;
-    return map;
-  };
-  return { map: mapOf(yarn, true), bumpMap: mapOf(relief, false) };
+  const map = materialTexture(yarn, size, true);
+  const packed = materialTexture(detail, size);
+  for (const texture of [map, packed]) texture.repeat.set(1 / pitch[0], 1 / pitch[1]);
+  // The bump samples R and roughness samples G, so they share a mip pyramid.
+  return { map, bumpMap: packed, roughnessMap: packed };
+}
+
+function nightstandOak() {
+  const size = 384;
+  const tone = new Uint8Array(size * size * 4);
+  const detail = new Uint8Array(tone.length);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const v = (y + 0.5) / size;
+      const flow =
+        v + 0.038 * Math.sin(tau * (u + v * 3)) + 0.018 * Math.sin(tau * (u * 2 - v * 5));
+      const latewood = 0.5 + 0.5 * Math.cos(tau * (flow * 9 + 0.34 * Math.sin(tau * flow * 4)));
+      const pore = Math.max(0, Math.sin(tau * flow * 78) * Math.cos(tau * (u * 7 + v * 11))) ** 5;
+      const ray =
+        Math.max(0, Math.sin(tau * (v * 53 + u * 11)) * Math.cos(tau * (u * 37 + v * 13))) ** 9;
+      const streak =
+        0.63 * Math.sin(tau * (flow * 15 + u * 2)) + 0.37 * Math.cos(tau * (flow * 24 - u));
+      const light = 238 - 14 * latewood ** 6 + 8 * streak + 9 * ray - 13 * pore;
+      const offset = (y * size + x) * 4;
+      tone.set([light + 8, light + 1, light - 10, 255], offset);
+      detail.set(
+        [133 - 23 * pore - 10 * latewood + 7 * ray, 217 + 15 * streak + 12 * pore, 0, 255],
+        offset,
+      );
+    }
+  }
+  const map = materialTexture(tone, size, true);
+  const packed = materialTexture(detail, size);
+  for (const texture of [map, packed]) texture.repeat.set(1 / 1.24, 1 / 0.45);
+  return { map, bumpMap: packed, roughnessMap: packed };
+}
+
+function meterUV(geo: THREE.BufferGeometry, w: number, h: number, d: number, offset = 0) {
+  const uv = geo.getAttribute("uv");
+  const index = geo.getIndex();
+  // BoxGeometry and RoundedBoxGeometry both retain the six face UV islands.
+  // Read each original face once, including its rounded border.
+  const scales: [number, number][] = [
+    [d, h],
+    [d, h],
+    [w, d],
+    [w, d],
+    [w, h],
+    [w, h],
+  ];
+  const seen = new Uint8Array(uv.count);
+  for (const { start, count, materialIndex } of geo.groups) {
+    const [su, sv] = scales[materialIndex ?? 0];
+    for (let i = start; i < start + count; i++) {
+      const j = index ? index.getX(i) : i;
+      if (seen[j]) continue;
+      seen[j] = 1;
+      uv.setXY(j, uv.getX(j) * su + offset, uv.getY(j) * sv + offset * 0.43);
+    }
+  }
 }
 
 export function createBedroomFurniture(spec: Spec): THREE.Group {
@@ -100,7 +119,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
   root.name = "Styled bedroom furniture";
   const linen = wovenFabric(false);
   const knit = wovenFabric(true);
-  const grain = texture("oak");
+  const grain = nightstandOak();
   // A small local contact term keeps low upholstered edges grounded even where
   // the room is lit by broad non-shadowed bounce. No lights or floor geometry move.
   const side = 64;
@@ -124,23 +143,30 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-  const fabric = (color: number, bumpScale = 0.004, knitted = false) =>
+  const fabric = (colour: number, roughness: number, bumpScale: number, knitted = false) =>
     new THREE.MeshPhysicalMaterial({
-      color,
-      roughness: 0.93,
+      color: colour,
+      roughness,
       ...(knitted ? knit : linen),
       bumpScale,
-      sheen: knitted ? 0.16 : 0.12,
-      sheenRoughness: 0.97,
-      sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.32),
+      sheen: knitted ? 0.24 : colour === 0xeae3d8 ? 0.15 : 0.19,
+      sheenRoughness: knitted ? 0.86 : 0.93,
+      sheenColor: new THREE.Color(colour).lerp(new THREE.Color(0xffffff), 0.43),
     });
-  const upholstery = fabric(0xcebba8);
-  const upholsteryStitch = fabric(0xbdab96, 0.002);
-  const duvet = fabric(0xf4e5d1, 0.0022);
-  const pillow = fabric(0xf1e3cd, 0.0017);
-  const olive = fabric(0x737552, 0.002, true);
-  const sage = fabric(0x979972, 0.002, true);
-  const oak = new THREE.MeshStandardMaterial({ color: 0xd7b88c, map: grain, roughness: 0.67 });
+  const upholstery = fabric(0xd0c0af, 0.99, 0.00057);
+  const upholsteryStitch = fabric(0xbbaa97, 0.98, 0.00027);
+  const duvet = fabric(0xeae3d8, 0.91, 0.00038);
+  const pillow = fabric(0xf0e7dc, 0.92, 0.00038);
+  const olive = fabric(0x747657, 0.98, 0.00087, true);
+  const sage = fabric(0x92966e, 0.98, 0.00071, true);
+  const oak = new THREE.MeshPhysicalMaterial({
+    ...grain,
+    color: 0xc3a477,
+    roughness: 0.82,
+    bumpScale: 0.0006,
+    clearcoat: 0.09,
+    clearcoatRoughness: 0.76,
+  });
   const neutral = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.69 });
   const pages = new THREE.MeshStandardMaterial({ color: 0xeee4d1, roughness: 0.96 });
   const cover = new THREE.MeshStandardMaterial({ color: 0x897e6b, roughness: 0.83 });
@@ -163,8 +189,10 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
   ];
   root.addEventListener("removed", () => {
     for (const mat of allMaterials) mat.dispose();
-    grain.dispose();
-    for (const map of [linen.map, linen.bumpMap, knit.map, knit.bumpMap]) map.dispose();
+    for (const set of [linen, knit, grain]) {
+      set.map.dispose();
+      set.bumpMap.dispose();
+    }
     contactMap.dispose();
   });
 
@@ -203,26 +231,36 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     x: number,
     y: number,
     z: number,
-  ) => add(anchor, id, new RoundedBoxGeometry(w, h, d, 4, radius), mat, x, y, z);
+  ) => {
+    const geo = new RoundedBoxGeometry(w, h, d, 4, radius);
+    if (mat === oak || mat === upholstery || mat === duvet) {
+      meterUV(geo, w, h, d, 0.07 * (anchor.position.x + anchor.position.z) + 0.2 * x);
+    }
+    return add(anchor, id, geo, mat, x, y, z);
+  };
 
   // Tapered creases in bed coordinates. The cover and the throw share
   // the same support surface, including the drop beside the mattress.
   const bell = (t: number) => Math.exp(-t * t);
   function drape(u: number, v: number) {
     const edge = Math.abs(2 * u - 1);
-    const t = v + 0.025 * Math.sin(10 * u + 5 * v) + 0.014 * Math.sin(23 * u - 8 * v);
-    const gather = (line: number, width: number) =>
-      bell((t - line) / width) - 0.48 * bell((t - line - width * 1.3) / (0.65 * width));
-    const roll =
-      0.036 * gather(0.23 + 0.32 * u, 0.043) * bell((u - 0.23) / 0.27) +
-      0.038 * gather(0.68 - 0.5 * u, 0.032) * bell((u - 0.82) / 0.23) +
-      0.026 * gather(0.68 - 0.22 * u, 0.048) * bell((u - 0.45) / 0.39) +
-      0.019 * gather(0.16 + 0.16 * u, 0.027) * bell((u - 0.62) / 0.3);
-    const ripple =
-      0.007 * Math.sin(u * 27 + 8 * t + Math.sin(t * 18)) +
-      0.004 * Math.sin(u * 52 - 17 * t + Math.sin(u * 12 + 8 * t));
-    const drop = (0.12 + 0.025 * Math.sin(14 * v + 3 * u)) * edge ** 9;
-    return (roll + ripple) * (1 - 0.7 * THREE.MathUtils.smoothstep(v, 0.55, 0.74)) - drop;
+    // Off-centre compressions from bedding pulled in different directions,
+    // interrupted by the tucked, quieter front rather than periodic waves.
+    const warp = v + 0.016 * Math.sin(u * 7 + v * 3);
+    const fold = (line: number, width: number, center: number, spread: number) => {
+      const q = (warp - line) / width;
+      return (bell(q) - 0.31 * bell((q - 1.15) / 0.73)) * bell((u - center) / spread);
+    };
+    const loft = 0.016 * Math.sin(Math.PI * u) ** 2 * bell((v - 0.53) / 0.38);
+    const ridges =
+      0.038 * fold(0.13 + 0.32 * u + 0.047 * Math.sin(u * 9), 0.04, 0.22, 0.24) +
+      0.025 * fold(0.7 - 0.47 * u, 0.046, 0.79, 0.225) +
+      0.021 * fold(0.63 - 0.14 * u + 0.05 * Math.sin(u * 8 + 1), 0.057, 0.42, 0.294) +
+      0.013 * fold(0.19 + 0.16 * u * u, 0.017, 0.66, 0.21) +
+      0.009 * fold(0.41 + 0.23 * u, 0.015, 0.31, 0.28) +
+      0.01 * fold(0.3 + 0.32 * u - 0.064 * Math.cos(u * 11), 0.022, 0.14, 0.19);
+    const droop = edge ** 9 * (0.117 + 0.016 * Math.sin(v * 11 + u * 4) + 0.009 * Math.sin(v * 19));
+    return loft + ridges * (1 - 0.69 * THREE.MathUtils.smoothstep(v, 0.62, 0.87)) - droop;
   }
 
   function soft(
@@ -247,11 +285,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     const sz = isDuvet ? 80 : isThrow ? 38 : 32;
     const geo = new THREE.BoxGeometry(w, h, d, sx, 7, sz);
     const p = geo.getAttribute("position");
-    // Keep the yarn pitch consistent on sheets, small cushions and hems.
-    const uv = geo.getAttribute("uv");
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, uv.getX(i) * w * 1.65, uv.getY(i) * d * 1.65);
-    }
+    meterUV(geo, w, h, d, 0.017 * phase);
     const half = new THREE.Vector3(w / 2, h / 2, d / 2);
     const epsilon = 0.00001;
     const radius = Math.max(epsilon, Math.min(r, half.x, half.y, half.z) - epsilon);
@@ -275,33 +309,38 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
       let lift = 0;
       if (isDuvet) {
         lift = drape(u, v) * (0.7 + 0.3 * top);
-        lift += 0.012 * Math.sin(19 * u + 3 * v) * bell((v - 0.13) / 0.09) * top;
-        vtx.x += 0.014 * Math.sin(22 * v + 2 * u) * (2 * centerU) ** 6;
+        lift += 0.006 * Math.sin(17 * u + 3 * v) * bell((v - 0.1) / 0.072) * top;
+        vtx.x +=
+          (0.01 * Math.sin(11 * v + 2 * u) + 0.004 * Math.sin(25 * v + u)) * (2 * centerU) ** 6;
       } else if (isThrow) {
-        // Express the throw in the same coordinates as the underlying duvet.
-        const t = v + 0.11 * Math.sin(7 * u + 1.9) + 0.05 * Math.sin(15 * u + v);
+        // Four broad, unequal gathers follow the existing support surface.
+        // Fine yarn is in the material, never baked into the centimeter folds.
+        const t = v + 0.075 * Math.sin(5.4 * u + 1.9) - 0.032 * u + 0.025 * Math.sin(13 * u + v);
         lift = drape(
           0.5 + (centerU * 0.955) / 0.986,
           0.5 + (0.326 + 0.261 * centerV - 0.137) / 0.693,
         );
         lift +=
           top *
-          (folds * (0.84 * bell((t - 0.13) / 0.09) + 0.53 * bell((t - 0.49) / 0.14)) +
-            0.01 * Math.sin(29 * u + 5 * t) -
-            0.012 * bell((t - 0.29) / 0.06));
-        vtx.z += 0.062 * Math.sin(7 * u + 1.2) + 0.013 * Math.sin(17 * u + 2 * v);
-        lift -= 0.045 * THREE.MathUtils.smoothstep(v, 0.84, 1);
+          folds *
+          (0.72 * bell((t - 0.16) / 0.075) +
+            0.54 * bell((t - 0.39) / 0.079) +
+            0.57 * bell((t - 0.63) / 0.082) +
+            0.43 * bell((t - 0.84) / 0.085) -
+            0.18 * bell((t - 0.52) / 0.051));
+        vtx.z += 0.032 * Math.sin(6 * u + 1.4) + 0.009 * Math.sin(17 * u + 2 * v);
+        lift -= (0.025 + 0.011 * Math.sin(7 * u)) * THREE.MathUtils.smoothstep(v, 0.81, 1);
       } else if (isPillow) {
         const squish =
-          0.26 +
-          0.97 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
+          0.37 +
+          0.81 * Math.pow(Math.max(0, (1 - 4 * centerU ** 2) * (1 - 4 * centerV ** 2)), 0.33);
         const edge = Math.max(Math.abs(2 * centerU), Math.abs(2 * centerV));
         const pinch =
           Math.pow(edge, 3) *
-          (0.043 * Math.sin(27 * u + v * 11 + phase) + 0.045 * Math.sin(21 * v + 12 * u + phase));
+          (0.028 * Math.sin(17 * u + v * 8 + phase) + 0.022 * Math.sin(9 * v + 11 * u + phase));
         const seam = bell((edge - 0.9) / 0.06);
-        vtx.y *= squish + pinch - 0.14 * seam;
-        vtx.y += 0.005 * Math.sin(24 * u + 13 * v + phase) * edge ** 3;
+        vtx.y *= squish + pinch - 0.078 * seam;
+        vtx.y += 0.003 * Math.sin(15 * u + 10 * v + phase) * edge ** 3;
         vtx.z += 0.011 * Math.sin(11 * u + phase * 4) * (2 * centerV) ** 4;
         lift =
           (0.87 * Math.cos(u * 11 + phase) * Math.sin(v * 7) +
