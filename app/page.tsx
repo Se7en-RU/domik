@@ -7,6 +7,8 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createWalkthrough } from "./walkthrough";
+import { walkVerticalFov } from "./walk-settings.mjs";
+import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
 import { createDaylight } from "./daylight";
@@ -66,6 +68,7 @@ import {
   Square,
   Scissors,
   Footprints,
+  Scan,
   Paintbrush,
   Sun,
 } from "lucide-react";
@@ -839,6 +842,7 @@ function Scene({
   spec,
   design,
   deepShadows,
+  wideWalk,
   floor,
   view,
   split,
@@ -859,6 +863,7 @@ function Scene({
   spec: typeof originalSpec;
   design: InteriorDesign;
   deepShadows: boolean;
+  wideWalk: boolean;
   floor: Floor;
   view: View;
   split: boolean;
@@ -881,6 +886,7 @@ function Scene({
   const latest = useRef({
     design,
     deepShadows,
+    wideWalk,
     floor,
     view,
     split,
@@ -899,6 +905,7 @@ function Scene({
   latest.current = {
     design,
     deepShadows,
+    wideWalk,
     floor,
     view,
     split,
@@ -1112,6 +1119,11 @@ function Scene({
       garage.fixtures,
     );
     const walk = createWalkthrough({ camera, canvas: renderer.domElement, root });
+    const upperEnvelope = createUpperEnvelope(spec, floors[2]);
+    upperEnvelope.traverse((object) => {
+      if (object instanceof THREE.Mesh) configureHouseMaterial(object, undefined, "plaster");
+    });
+    floors[2].add(upperEnvelope);
     const interior = createInteriorScene(root, floors, spec);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
     const bedroomFurniture = createBedroomFurniture(spec);
@@ -1417,6 +1429,8 @@ function Scene({
       shading?.resize(w, h);
       needsDraw = true;
       camera.aspect = w / h;
+      if (latest.current.view === "walk")
+        camera.fov = walkVerticalFov(camera.aspect, latest.current.wideWalk);
       camera.updateProjectionMatrix();
       // Mobile browser chrome and panels can resize the viewport mid-gesture.
       // Update the projection without resetting the user's camera position.
@@ -1458,7 +1472,7 @@ function Scene({
         stopCameraTransition();
         controls.enabled = !isWalk;
         camera.up.set(0, 1, 0);
-        camera.fov = isWalk ? 62 : 38;
+        camera.fov = isWalk ? walkVerticalFov(camera.aspect, s.wideWalk) : 38;
         camera.updateProjectionMatrix();
         walk.setActive(isWalk);
         const initialRoom = s.selected || (s.floor === "2" ? "F2-HALL" : "F1-HALL");
@@ -1482,7 +1496,7 @@ function Scene({
       if (isWalk) {
         if (!preload) walk.update();
         // Never switch lens, exposure or lighting at a room boundary.
-        const framing = camera.aspect < 0.9 ? 86 : 62;
+        const framing = walkVerticalFov(camera.aspect, s.wideWalk);
         if (!preload && camera.fov !== framing) {
           camera.fov = framing;
           camera.updateProjectionMatrix();
@@ -1502,6 +1516,9 @@ function Scene({
         controls.update();
       }
       daylight.setView(isPlan, isWalk);
+      // The display-only closures don't appear in plans, exposed 3D views,
+      // elevations, colliders, measurement surfaces or the model export.
+      upperEnvelope.visible = isWalk;
       windowLighting.setWalking(isWalk);
       bedroomDetails.lights.visible =
         (isWalk || (!isPlan && floor !== "1" && !split)) && s.furniture && s.showOriginal;
@@ -1741,6 +1758,7 @@ export default function Home() {
   });
   const [designOpen, setDesignOpen] = useState(false);
   const [deepShadows, setDeepShadows] = useState(true);
+  const [wideWalk, setWideWalk] = useState(false);
   const [showOriginal, setShowOriginal] = useState(true);
   const api = useRef<SceneAPI | null>(null);
   useEffect(() => {
@@ -2055,6 +2073,7 @@ export default function Home() {
               spec={spec}
               design={design}
               deepShadows={deepShadows}
+              wideWalk={wideWalk}
               floor={floor}
               view={view}
               split={split}
@@ -2173,6 +2192,18 @@ export default function Home() {
                   <Ruler size={20} />
                 </button>
               )}
+              {view === "walk" && (
+                <button
+                  type="button"
+                  aria-label="Широкий угол обзора"
+                  title={wideWalk ? "Вернуть естественный угол обзора" : "Широкий угол обзора"}
+                  aria-pressed={wideWalk}
+                  className={wideWalk ? "active" : ""}
+                  onClick={() => setWideWalk((wide) => !wide)}
+                >
+                  <Scan size={19} />
+                </button>
+              )}
               {view !== "plan" && (
                 <button
                   title="Контактные тени"
@@ -2244,7 +2275,7 @@ export default function Home() {
             <div className="walk-help">
               <Footprints size={17} />
               <span className="walk-desktop">
-                WASD или стрелки — идти · перетащить мышью — смотреть
+                WASD или стрелки — идти · Shift — быстрее · мышь — смотреть
               </span>
               <span className="walk-touch">Свайп слева — идти · справа — смотреть</span>
             </div>
