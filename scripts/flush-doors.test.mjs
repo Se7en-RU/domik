@@ -185,3 +185,88 @@ test("actual walker stops at a closed upstairs leaf, crosses its open threshold,
     delete globalThis.document;
   }
 });
+
+test("the door display layer hides both parts, pauses animations, and restores the exact state when safe", () => {
+  const { c, floors } = setup(),
+    id = "F2-D06",
+    door = c.entries.get(id),
+    { d } = door;
+  const second = c.entries.get("F2-D04");
+  const player = { x: d.cx, z: d.z, ground: floors[2].position.y, radius: 0.18, height: 1.64 };
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(d.cx, player.ground + 1.57, d.cz - 0.65);
+  camera.lookAt(d.cx, camera.position.y, d.cz);
+  assert.equal(c.target(camera, 0, 0), id);
+  assert.equal(c.blocks(player.x, player.z, player.ground, player.radius), true);
+  assert.equal(c.setShown(false), true);
+  assert.equal(c.setShown(false), false);
+  assert.ok([...c.entries.values()].every((e) => !e.pivot.visible && !e.frame.visible));
+  assert.equal(c.target(camera, 0, 0), undefined);
+  assert.equal(c.blocks(player.x, player.z, player.ground, player.radius), false);
+  c.toggle(id);
+  assert.equal(door.target, 0);
+  c.setShown(true, player);
+  assert.ok(!door.pivot.visible && !door.frame.visible);
+  assert.ok(second.pivot.visible && second.frame.visible);
+  assert.equal(c.blocks(player.x, player.z, player.ground, player.radius), false);
+  c.setShown(true, { ...player, z: player.z - 0.55 });
+  assert.ok(door.pivot.visible && door.frame.visible);
+  assert.equal(c.blocks(player.x, player.z, player.ground, player.radius), true);
+  c.toggle(id);
+  c.advance(0.09);
+  const mid = door.angle;
+  c.setShown(false);
+  assert.equal(c.advance(1), false);
+  near(door.angle, mid);
+  near(door.target, Math.PI / 2);
+  c.setShown(true);
+  near(door.angle, mid);
+  c.advance(1);
+  near(door.angle, Math.PI / 2);
+});
+
+test("hidden infill stops blocking the walker and does not reappear inside their body", async () => {
+  const { createWalkthrough } = await import("../app/walkthrough.ts");
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const canvas = new EventTarget();
+  canvas.style = {};
+  const { root, floors } = buildHouse(model),
+    c = createFlushDoors(model, floors);
+  const camera = new THREE.PerspectiveCamera(),
+    walk = createWalkthrough({ camera, canvas, root, doorBlocks: c.blocks });
+  const door = c.entries.get("F2-D06");
+  const x = 3.866;
+  let now = 100;
+  const go = (n) => {
+    walk.setMove(1, 0);
+    for (let i = 0; i < n; i++) walk.update((now += 1000 / 60));
+    walk.setMove(0, 0);
+  };
+  try {
+    walk.setActive(true);
+    c.toggle(door.d.id);
+    c.advance(1);
+    assert.ok(walk.place(x, 6.12, 2));
+    walk.lookToward(x, camera.position.y, 7.4);
+    go(40);
+    assert.ok(camera.position.z < 6.57, "visible jamb should block the walker");
+    c.setShown(false);
+    go(12);
+    assert.ok(
+      camera.position.z > 6.7 && camera.position.z < 6.85,
+      "must walk into the now-empty doorway",
+    );
+    c.setShown(true, walk.player());
+    assert.equal(door.frame.visible, false, "frame must not appear through the player");
+    go(33);
+    assert.ok(camera.position.z > 7.2);
+    c.setShown(true, walk.player());
+    assert.equal(door.frame.visible, true);
+    near(door.angle, Math.PI / 2);
+  } finally {
+    walk.dispose();
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
