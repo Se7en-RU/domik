@@ -1985,3 +1985,58 @@ p {
   background: #fffffff2;
   cursor: pointer;
 }
+
+.viewport-tools button.layer-trigger {
+  gap: 2px;
+  padding: 7px 8px;
+  font-size: 10px;
+}
+.layer-popover {
+  position: absolute;
+  z-index: 11;
+  top: 100px;
+  right: 76px;
+  width: min(282px, calc(100% - 88px));
+  max-height: calc(100% - 110px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  background: #f9fcfd;
+  border: 1px solid #cfdae3;
+  border-radius: 10px;
+  padding: 12px 15px;
+  box-shadow: 0 6px 24px #223a4b22;
+}
+.layer-popover > .eyebrow {
+  margin-bottom: 4px;
+  text-transform: uppercase;
+}
+.layer-popover .toggle-row {
+  min-height: 44px;
+}
+.layer-popover .toggle-row > svg,
+.layer-popover .switch {
+  flex-shrink: 0;
+}
+.visibility-group {
+  border-top: 1px solid #e1e8ed;
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.visibility-group h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #526e7f;
+}
+@media (max-width: 760px) {
+  .layer-popover {
+    top: 75px;
+    right: 65px;
+    width: min(270px, calc(100% - 73px));
+    max-height: calc(100% - 83px);
+  }
+  .viewport-tools:has(.layer-trigger) {
+    z-index: 10;
+  }
+}
