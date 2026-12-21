@@ -51,7 +51,7 @@ test("all ten verified leaves preserve openings and mount flush on the specified
       const extents = mesh.geometry.parameters;
       assert.ok(Math.abs(mesh.position.x) + extents.width / 2 <= o.width / 2 + 1e-8);
       assert.ok(mesh.position.y + extents.height / 2 <= o.height + 1e-8);
-      assert.ok(extents.depth < w.t);
+      near(extents.depth, w.t);
     }
     const before = pivot.rotation.y;
     c.toggle(id);

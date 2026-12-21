@@ -16,6 +16,10 @@ const oakUV = (x: number, z: number) => [
   ((z - x) * ROTATION) / (BOARD * PERIOD),
 ];
 const tileUV = (x: number, z: number) => [x / 1.5, z / 1.5];
+const plasterWallUV = (p: THREE.Vector3, normal: THREE.Vector3) => [
+  (p.x * normal.z - p.z * normal.x) / 1.88,
+  p.y / 1.88,
+];
 
 function hash(x: number, y: number) {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -261,8 +265,15 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   let plaster: ReturnType<typeof limewashTextures> | undefined;
   const owned = new Set<THREE.Texture>();
   const sources: THREE.Mesh[] = [];
+  const doorSurfaces: THREE.Mesh<THREE.BoxGeometry>[] = [];
   const upward = new THREE.Vector3(0, 1, 0);
   root.traverse((object) => {
+    if (
+      object instanceof THREE.Mesh &&
+      object.geometry instanceof THREE.BoxGeometry &&
+      object.userData.doorFinishRooms?.includes(ROOM)
+    )
+      doorSurfaces.push(object);
     if (
       object instanceof THREE.Mesh &&
       (object.userData.kind === "room" ||
@@ -423,7 +434,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         } else if (finish === "garage-tile") {
           attrs.uvs.push(...tileUV(p.x, p.z));
         } else if (kind === "wall") {
-          attrs.uvs.push((p.x * normal.z - p.z * normal.x) / 1.88, p.y / 1.88);
+          attrs.uvs.push(...plasterWallUV(p, normal));
         } else {
           attrs.uvs.push(p.x / 1.88, p.z / 1.88);
         }
@@ -467,6 +478,50 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     }
     body.add(layer);
     overlays.push({ layer, roomId, kind });
+  }
+
+  // The wall-facing skin of each leaf/frame uses the very same material
+  // instance and metric UVs as the adjoining wall; not a similar RGB swatch.
+  // Compute UVs in the closed pose, then let the skin follow the moving leaf.
+  for (const body of doorSurfaces) {
+    const { width, height, depth } = body.geometry.parameters;
+    const floor = body.parent!.parent!;
+    body.updateWorldMatrix(true, false);
+    const closed = floor.matrixWorld.clone().invert().multiply(body.matrixWorld);
+    const baked = body.userData.bakedFinishPose as THREE.Matrix4 | undefined;
+    if (baked) closed.multiply(baked);
+    for (const [i, side] of [1, -1].entries()) {
+      if (body.userData.doorFinishRooms[i] !== ROOM) continue;
+      const direction = new THREE.Vector3(0, 0, side).transformDirection(closed);
+      const center = new THREE.Vector3(0, 0, (side * depth) / 2).applyMatrix4(closed);
+      const finish =
+        Math.abs(center.x - accentX) < 0.08 && direction.x < -0.8 ? "olive" : "plaster";
+      const geometry = new THREE.PlaneGeometry(width, height);
+      if (side < 0) geometry.rotateY(Math.PI);
+      geometry.translate(0, 0, side * (depth / 2 + FINISH_LIFT));
+      const position = geometry.getAttribute("position");
+      const uv = geometry.getAttribute("uv");
+      const uv1 = [];
+      for (let j = 0; j < position.count; j++) {
+        const point = new THREE.Vector3().fromBufferAttribute(position, j).applyMatrix4(closed);
+        const [u, v] = plasterWallUV(point, direction);
+        uv.setXY(j, u, v);
+        if (finish === "olive") uv1.push(point.z / wallChart.width, point.y / wallChart.height);
+      }
+      if (finish === "olive")
+        geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(uv1, 2));
+      if (baked) geometry.applyMatrix4(baked);
+      const overlay = new THREE.Mesh(geometry, material(finish));
+      overlay.name = `${body.parent!.name} bedroom wall finish`;
+      overlay.userData = { floor: body.userData.floor, roomId: ROOM, kind: body.userData.kind };
+      overlay.receiveShadow = true;
+      overlay.raycast = () => {};
+      const layer = new THREE.Group();
+      layer.visible = false;
+      layer.add(overlay);
+      body.add(layer);
+      overlays.push({ layer, roomId: ROOM, kind: "wall" });
+    }
   }
 
   const seams: THREE.Mesh[] = [];
