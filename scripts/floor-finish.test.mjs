@@ -12,6 +12,7 @@ const { outputFiles } = buildSync({
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
       export { floorSeams } from "./app/floor-seams";
+      export { createFlushDoors } from "./app/flush-doors";
       export { buildHouse } from "./lib/model.mjs";
       export { default as spec } from "./lib/house.json";
     `,
@@ -124,4 +125,98 @@ test("the upper stair void and the external or garage transitions stay open or a
   assert.equal(floorRay(4.12, 4.3675, 2).length, 1);
   assert.ok(Math.abs(floorRay(3.537, 5.1, 1)[0].point.y - 0.0134) < eps);
   assert.ok(!patches.some(({ id }) => id === "F2-HALLPASS"));
+});
+
+test("bedroom faces keep the wall's exact material, metric UVs and paint/reset behavior", () => {
+  const { root, floors } = buildHouse(spec);
+  const doors = module.exports.createFlushDoors(spec, floors);
+  const interior = createInteriorScene(root, floors, spec),
+    finish = createReferenceSurfaces(root, spec);
+  function paint(rooms = {}) {
+    const design = { version: 1, rooms };
+    interior.apply(design);
+    doors.paint(rooms);
+    finish.apply((id, surface) => !rooms[id]?.[surface]);
+    root.updateMatrixWorld(true);
+  }
+  paint();
+  let wall;
+  root.traverseVisible((mesh) => {
+    if (mesh.isMesh && mesh.name === "F2-BED plaster") wall = mesh.material;
+  });
+  assert.ok(wall?.map && wall?.normalMap);
+  const paintedLayers = [];
+  for (const id of ["F2-D01", "F2-D02", "F2-D04"]) {
+    const panel = doors.entries.get(id).pivot.children[0];
+    const frame = root.getObjectByName("FlushFrame:" + id);
+    for (const body of [panel, ...frame.children]) {
+      assert.ok(body.userData.doorFinishRooms.includes("F2-BED"));
+      const layer = body.children[0],
+        skin = layer.children[0];
+      assert.equal(skin.material, wall);
+      assert.equal(layer.visible, true);
+      paintedLayers.push(layer);
+      const positions = skin.geometry.attributes.position,
+        uvs = skin.geometry.attributes.uv;
+      const normal = new THREE.Vector3()
+        .fromBufferAttribute(skin.geometry.attributes.normal, 0)
+        .transformDirection(skin.matrixWorld);
+      for (let i = 0; i < positions.count; i++) {
+        const point = new THREE.Vector3()
+          .fromBufferAttribute(positions, i)
+          .applyMatrix4(skin.matrixWorld);
+        assert.ok(Math.abs(uvs.getX(i) - (point.x * normal.z - point.z * normal.x) / 1.88) < eps);
+        assert.ok(Math.abs(uvs.getY(i) - (point.y - floors[2].position.y) / 1.88) < eps);
+      }
+    }
+  }
+  paint({
+    "F2-BED": { walls: "#425349", furniture: [] },
+    "F2-BATH": { walls: "#ae8f85", furniture: [] },
+  });
+  for (const layer of paintedLayers) assert.equal(layer.visible, false);
+  const panel = doors.entries.get("F2-D01").pivot.children[0];
+  const { normal, color } = panel.geometry.attributes;
+  const colors = new Set();
+  for (let i = 0; i < normal.count; i++)
+    if (Math.abs(normal.getZ(i)) > 0.5)
+      colors.add(new THREE.Color().fromBufferAttribute(color, i).getHexString());
+  assert.deepEqual([...colors].sort(), ["425349", "ae8f85"]);
+  paint();
+  for (const layer of paintedLayers) assert.equal(layer.visible, true);
+  finish.dispose();
+});
+
+test("jambs and upper infill meet structural faces on one plane at ten doors, on both sides", () => {
+  const { root, floors } = buildHouse(spec),
+    doors = module.exports.createFlushDoors(spec, floors);
+  root.updateMatrixWorld(true);
+  for (const w of spec.walls)
+    for (const o of w.openings ?? []) {
+      const entry = doors.entries.get(o.id);
+      if (!entry) continue;
+      const d = entry.d,
+        frame = root.getObjectByName("FlushFrame:" + d.id);
+      const wall = floors[w.floor].children.filter((mesh) => mesh.userData.wallId === w.id);
+      const elevations = [o.height / 2, ...(d.header > 0.001 ? [o.height - d.header / 2] : [])];
+      for (const side of [1, -1])
+        for (const end of [1, -1])
+          for (const height of elevations) {
+            for (const inset of [-0.001, 0.001]) {
+              const tangent = (o.width / 2 + inset) * end;
+              const x = d.cx + tangent * d.ux + 0.75 * side * d.nx;
+              const z = d.cz + tangent * d.uz + 0.75 * side * d.nz;
+              const y = floors[w.floor].position.y + o.sill + height;
+              const direction = new THREE.Vector3(-side * d.nx, 0, -side * d.nz);
+              const ray = new THREE.Raycaster(new THREE.Vector3(x, y, z), direction, 0, 1.3);
+              const hit = ray.intersectObjects([...wall, ...frame.children], false)[0];
+              assert.ok(hit, `${d.id}/${side}/${end}/${height}/${inset}`);
+              assert.ok(Math.abs(hit.distance - (0.75 - w.t / 2)) < eps, d.id);
+              assert.ok(
+                hit.normal.transformDirection(hit.object.matrixWorld).dot(direction) < -0.99999,
+                d.id,
+              );
+            }
+          }
+    }
 });
