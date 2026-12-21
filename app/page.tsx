@@ -8,7 +8,12 @@ import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
 import { createWalkthrough } from "./walkthrough";
-import { applyStairWallWash, createStairFinish, finishStairSlabReveal } from "./stair-finish";
+import {
+  applyStairWallWash,
+  createStairFinish,
+  finishStairInterfloorWall,
+  finishStairSlabReveal,
+} from "./stair-finish";
 import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
@@ -28,7 +33,6 @@ import { createGarageReference, createGarageWallFinish } from "./garage-referenc
 import { addAsBuiltElectrical, electricalLayerVisible } from "./as-built-electrical.mjs";
 import { applyAsBuiltWindows } from "./as-built-windows.mjs";
 import { createAsBuiltBoiler } from "./as-built-boiler.mjs";
-import { createAsBuiltStairLights } from "./as-built-stair-lights.mjs";
 import { TechnicalPlan } from "./technical-plan";
 import { DesignPanel } from "./design-panel";
 import {
@@ -1106,6 +1110,7 @@ function Scene({
       }
     });
     finishStairSlabReveal(root, spec);
+    finishStairInterfloorWall(root, spec);
     applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
     const kitchenLights = applyKitchenReference(root, spec);
@@ -1113,7 +1118,7 @@ function Scene({
     const supersededElectrical = new Set(
       addAsBuiltElectrical(spec, floors).map(({ plannedId }) => plannedId),
     );
-    floors[1].add(createAsBuiltBoiler(spec), createAsBuiltStairLights(spec));
+    floors[1].add(createAsBuiltBoiler(spec));
     const office = createOfficeReference(spec);
     const garage = createGarageReference(spec, root);
     const garageWallsFinish = createGarageWallFinish(spec);
@@ -1665,19 +1670,23 @@ function Scene({
             String(o.userData.floor) === floor ||
             (floor === "2" &&
               o.userData.floor === 1 &&
-              ["stairs", "rail", "stair-wall", "stair-finish", "observed-stair-lead"].includes(k));
+              ["stairs", "rail", "stair-wall", "stair-finish"].includes(k));
           o.visible =
             onFloor &&
-            (k === "furniture"
-              ? s.furniture && !obsolete && (s.showOriginal || o.userData.designFurniture === true)
-              : k === "bedroom-ceiling-fixture" || k === "garage-fixture"
-                ? s.ceilings
-                : k === "bedroom-decoration" || k === "reference-decoration"
-                  ? s.furniture && s.showOriginal
-                  : k === "equipment" || k === "observed-equipment"
-                    ? s.equipment
-                    : (showElectrical ??
-                      (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
+            (k === "stair-wall-plaster"
+              ? isWalk || (floor === "all" && !split && !s.cut)
+              : k === "furniture"
+                ? s.furniture &&
+                  !obsolete &&
+                  (s.showOriginal || o.userData.designFurniture === true)
+                : k === "bedroom-ceiling-fixture" || k === "garage-fixture"
+                  ? s.ceilings
+                  : k === "bedroom-decoration" || k === "reference-decoration"
+                    ? s.furniture && s.showOriginal
+                    : k === "equipment" || k === "observed-equipment"
+                      ? s.equipment
+                      : (showElectrical ??
+                        (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
           if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;

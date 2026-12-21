@@ -124,7 +124,7 @@ export function observedElectrical(spec) {
 
 export function electricalLayerVisible(kind, enabled, superseded = false) {
   if (kind === "electrical") return enabled && !superseded;
-  if (kind === "observed-electrical" || kind === "observed-stair-lead") return enabled;
+  if (kind === "observed-electrical") return enabled;
   return undefined;
 }
 
