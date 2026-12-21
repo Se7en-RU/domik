@@ -286,11 +286,75 @@ export function finishStairSlabReveal(root: THREE.Object3D, spec: Spec) {
   return reveal;
 }
 
+// A single skim coat on the stair-facing side of the south wall. The measured
+// lower wall sits 20 mm behind the upper wall; coloring only the slab still
+// leaves a visible ledge and an AO line. Do not edit the source walls or cast a
+// new shadow. Match the upper wall plane, spanning both slab seams in one face.
+export function finishStairInterfloorWall(root: THREE.Object3D, spec: Spec) {
+  const lower = spec.walls.find(({ id }) => id === "F1-W15");
+  const upper = spec.walls.find(({ id }) => id === "F2-W14");
+  const source = root.getObjectByName("F1-W15-0");
+  if (
+    !lower ||
+    !upper ||
+    !(source instanceof THREE.Mesh) ||
+    !source.parent ||
+    !(source.material instanceof THREE.MeshStandardMaterial) ||
+    lower.a[1] !== lower.b[1] ||
+    upper.a[1] !== upper.b[1] ||
+    (lower.openings?.length ?? 0) > 0
+  )
+    return;
+  const { x, z, width, depth } = spec.stairVoid;
+  const x0 = Math.max(x, Math.min(lower.a[0], lower.b[0]), Math.min(upper.a[0], upper.b[0]));
+  const x1 = Math.min(
+    x + width,
+    Math.max(lower.a[0], lower.b[0]),
+    Math.max(upper.a[0], upper.b[0]),
+  );
+  const finishZ = upper.a[1] - upper.t / 2;
+  const setback = lower.a[1] - lower.t / 2 - finishZ;
+  // Only bridge this known solid stretch, never a new/changed opening or a
+  // survey layout whose upper wall does not meet the stair well edge.
+  const y1 = spec.parameters.groundHeight + spec.parameters.slabThickness + 0.14;
+  if (
+    x1 <= x0 ||
+    setback <= 0.0001 ||
+    setback > 0.03 ||
+    Math.abs(finishZ - (z + depth)) > 1e-5 ||
+    (upper.openings ?? []).some(({ start, width: w }) => {
+      const o0 = upper.a[0] + Math.sign(upper.b[0] - upper.a[0]) * start;
+      const o1 = o0 + Math.sign(upper.b[0] - upper.a[0]) * w;
+      return Math.min(o0, o1) < x1 && Math.max(o0, o1) > x0;
+    })
+  )
+    return;
+  const g = new THREE.PlaneGeometry(x1 - x0, y1);
+  g.rotateY(Math.PI);
+  const finish = new THREE.Mesh(
+    g,
+    new THREE.MeshStandardMaterial({
+      color: source.material.color,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    }),
+  );
+  finish.name = "Continuous stairwell plaster";
+  finish.position.set((x0 + x1) / 2, y1 / 2, finishZ);
+  finish.userData = { floor: 1, kind: "stair-wall-plaster", wallId: lower.id };
+  finish.receiveShadow = source.receiveShadow;
+  finish.raycast = () => {}; // Finish only, not a new walk collider or room selection.
+  configureHouseMaterial(finish, undefined, "plaster");
+  source.parent.add(finish);
+  return finish;
+}
+
 // A soft static reflection on only the staircase-facing halves of adjoining
 // walls. The window light and all hardware/observed circuits stay independent.
 export function applyStairWallWash(root: THREE.Object3D, spec: Spec) {
   const s = stairLayout(spec);
-  const walls = new Set(["F1-W02", "F1-W09", "F1-W13", "F1-W15", "F2-W02", "F2-W11"]);
+  const walls = new Set(["F1-W02", "F1-W09", "F1-W13", "F1-W15", "F2-W02", "F2-W11", "F2-W14"]);
   const number = (x: number) => x.toFixed(5);
   root.traverse((o) => {
     if (

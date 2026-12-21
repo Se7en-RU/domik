@@ -8,7 +8,7 @@ import {
   observedElectrical,
 } from "../app/as-built-electrical.mjs";
 import { createAsBuiltBoiler } from "../app/as-built-boiler.mjs";
-import { createAsBuiltStairLights, stairLightAnchors } from "../app/as-built-stair-lights.mjs";
+import { stairLightAnchors } from "../app/as-built-stair-lights.mjs";
 import { applyAsBuiltWindows } from "../app/as-built-windows.mjs";
 import { buildHouse } from "../lib/model.mjs";
 import { mergedElectrical } from "../app/unified-electrical.mjs";
@@ -42,12 +42,12 @@ test("observed counts never overwrite the project, even when they differ", () =>
   }
 });
 
-test("one electrical switch controls actual boxes, approved leads, and unsuperseded design groups", () => {
+test("one electrical switch controls actual boxes and unsuperseded design groups, not retired stair leads", () => {
   for (const enabled of [true, false]) {
     assert.equal(electricalLayerVisible("electrical", enabled, false), enabled);
     assert.equal(electricalLayerVisible("electrical", enabled, true), false);
     assert.equal(electricalLayerVisible("observed-electrical", enabled), enabled);
-    assert.equal(electricalLayerVisible("observed-stair-lead", enabled), enabled);
+    assert.equal(electricalLayerVisible("observed-stair-lead", enabled), undefined);
     assert.equal(electricalLayerVisible("window", enabled), undefined);
   }
 });
@@ -161,7 +161,7 @@ test("visual window refinements preserve the glazing and wall meshes and keep fu
   }
 });
 
-test("only identifiable stair leads appear, at the existing right-hand risers and without lights", () => {
+test("historic stair-light rough-ins retain their measured anchors without exposed wire meshes", () => {
   const anchors = stairLightAnchors(spec);
   assert.deepEqual(
     anchors.map(({ riser }) => riser),
@@ -183,7 +183,4 @@ test("only identifiable stair leads appear, at the existing right-hand risers an
         assert.ok(Math.abs(z - (flight === "lower" ? bounds.min.z : bounds.max.z)) < 0.00001);
     }
   }
-  const leads = createAsBuiltStairLights(spec);
-  assert.equal(leads.children.length, anchors.length);
-  assert.ok(leads.children.every((part) => part.isMesh && !part.isLight && !part.castShadow));
 });
