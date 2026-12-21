@@ -90,7 +90,9 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
   function blocked(x: number, z: number, y: number) {
     return (
       doorBlocks?.(x, z, y, RADIUS) ||
-      boxes.some((box) => {
+      boxes.some((box, i) => {
+        const mesh = collisionMeshes[i];
+        if (mesh.userData.kind === "flush-frame" && !mesh.parent?.visible) return false;
         if (box.max.y <= y + 0.105 || box.min.y >= y + EYE + 0.07) return false;
         const dx = x - THREE.MathUtils.clamp(x, box.min.x, box.max.x);
         const dz = z - THREE.MathUtils.clamp(z, box.min.z, box.max.z);
@@ -236,6 +238,15 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
       }
     },
     place,
+    player() {
+      return {
+        x: camera.position.x,
+        z: camera.position.z,
+        ground,
+        radius: RADIUS,
+        height: EYE + 0.07,
+      };
+    },
     lookToward(x: number, y: number, z: number) {
       const dx = x - camera.position.x;
       const dz = z - camera.position.z;

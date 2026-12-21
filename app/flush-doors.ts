@@ -84,7 +84,31 @@ export function intersects(d: Layout, a: number, x: number, z: number, radius: n
   const n = Math.max(0, Math.abs(-dx * uz + dz * ux + (side * T) / 2) - T / 2);
   return m * m + n * n < radius * radius;
 }
-type Entry = { d: Layout; pivot: THREE.Group; angle: number; target: number };
+type Entry = {
+  d: Layout;
+  pivot: THREE.Group;
+  frame: THREE.Group;
+  frameBounds: THREE.Box3[];
+  angle: number;
+  target: number;
+};
+type Walker = { x: number; z: number; ground: number; radius: number; height: number };
+function occupiesLeaf(e: Entry, a: number, base: number, p: Walker) {
+  const { d } = e;
+  return (
+    base + d.high > p.ground + 0.105 &&
+    base + d.low < p.ground + p.height &&
+    intersects(d, a, p.x, p.z, p.radius)
+  );
+}
+function occupiesFrame(e: Entry, base: number, p: Walker) {
+  return e.frameBounds.some((b) => {
+    if (base + b.max.y <= p.ground + 0.105 || base + b.min.y >= p.ground + p.height) return false;
+    const dx = p.x - THREE.MathUtils.clamp(p.x, b.min.x, b.max.x);
+    const dz = p.z - THREE.MathUtils.clamp(p.z, b.min.z, b.max.z);
+    return dx * dx + dz * dz < p.radius * p.radius;
+  });
+}
 export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = planSwings) {
   const entries = new Map<string, Entry>();
   const leaves: THREE.Mesh[] = [],
@@ -204,7 +228,12 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
       }
       pivot.rotation.y = -Math.atan2(d.uz, d.ux);
       floors[d.floor].add(pivot, frame);
-      entries.set(d.id, { d, pivot, angle: 0, target: 0 });
+      const frameBounds = frame.children.map((mesh) => {
+        const geometry = (mesh as THREE.Mesh).geometry;
+        geometry.computeBoundingBox();
+        return geometry.boundingBox!.clone();
+      });
+      entries.set(d.id, { d, pivot, frame, frameBounds, angle: 0, target: 0 });
     }
   // An imported house may omit a mapped opening. Do not invent its position.
   for (const floor of floors)
@@ -222,7 +251,11 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
     camera.updateWorldMatrix(true, false);
     ray.setFromCamera(point.set(nx, ny), camera);
     ray.far = reach;
-    const hit = ray.intersectObjects(leaves, false)[0];
+    const hit = ray
+      .intersectObjects(leaves, false)
+      .find(
+        ({ object }) => object.visible && object.parent?.visible && object.parent.parent?.visible,
+      );
     if (!hit) return;
     ray.far = hit.distance - 0.001;
     if (
@@ -278,18 +311,30 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         }
       }
     },
+    setShown(show: boolean, player?: Walker) {
+      let changed = false;
+      for (const e of entries.values()) {
+        const base = floors[e.d.floor].position.y;
+        // Re-enable each free doorway independently. Keep this one hidden
+        // until the walker clears its frame or its saved position.
+        const visible =
+          show &&
+          (e.pivot.visible ||
+            !player ||
+            (!occupiesLeaf(e, e.angle, base, player) && !occupiesFrame(e, base, player)));
+        if (e.pivot.visible !== visible) changed = true;
+        e.pivot.visible = e.frame.visible = visible;
+      }
+      return changed;
+    },
     toggle(id: string) {
       const e = entries.get(id);
-      if (e) e.target = e.target === 0 ? Math.PI / 2 : 0;
+      if (e?.pivot.visible) e.target = e.target === 0 ? Math.PI / 2 : 0;
     },
     blocks(x: number, z: number, ground: number, r: number) {
-      for (const { d, angle } of entries.values()) {
-        const base = floors[d.floor].position.y;
-        if (
-          base + d.high > ground + 0.105 &&
-          base + d.low < ground + 1.64 &&
-          intersects(d, angle, x, z, r)
-        )
+      const player = { x, z, ground, radius: r, height: 1.64 };
+      for (const e of entries.values()) {
+        if (e.pivot.visible && occupiesLeaf(e, e.angle, floors[e.d.floor].position.y, player))
           return true;
       }
       return false;
@@ -297,6 +342,7 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
     advance(seconds: number, player?: THREE.Vector3) {
       let changed = false;
       for (const e of entries.values()) {
+        if (!e.pivot.visible) continue;
         const { d, pivot } = e,
           step = THREE.MathUtils.clamp(e.target - e.angle, -seconds * 3.1, seconds * 3.1);
         if (!step) continue;

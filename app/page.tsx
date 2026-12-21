@@ -58,6 +58,7 @@ import {
   RotateCcw,
   Maximize,
   Download,
+  DoorClosed,
   Eye,
   EyeOff,
   Ruler,
@@ -863,6 +864,7 @@ function Scene({
   cut,
   labels,
   windows,
+  showDoors,
   selected,
   onSelect,
   onReady,
@@ -884,6 +886,7 @@ function Scene({
   cut: boolean;
   labels: boolean;
   windows: boolean;
+  showDoors: boolean;
   selected: string;
   onSelect: (id: string) => void;
   onReady: (api: SceneAPI | null) => void;
@@ -907,6 +910,7 @@ function Scene({
     cut,
     labels,
     windows,
+    showDoors,
     selected,
     onSelect,
     onMeasure,
@@ -926,6 +930,7 @@ function Scene({
     cut,
     labels,
     windows,
+    showDoors,
     selected,
     onSelect,
     onMeasure,
@@ -1147,7 +1152,7 @@ function Scene({
       lastDoorShadow = 0,
       doorShadowPending = false;
     function doorAt(x: number, y: number) {
-      if (latest.current.view !== "walk") return;
+      if (latest.current.view !== "walk" || !latest.current.showDoors) return;
       return doors.target(camera, x, y);
     }
     function operateDoor(x = 0, y = 0) {
@@ -1531,6 +1536,11 @@ function Scene({
       floors[2].visible = floor !== "1";
       floors[2].position.y =
         spec.parameters.groundHeight + spec.parameters.slabThickness + (split ? 4.8 : 0);
+      if (doors.setShown(s.showDoors, isWalk && walking && !preload ? walk.player() : undefined)) {
+        daylight.invalidateShadows();
+        windowLighting.invalidateDirectShadows();
+        needsDraw = true;
+      }
       if (shownDesign !== s.design) {
         interior.apply(s.design);
         doors.paint(s.design.rooms);
@@ -1592,12 +1602,12 @@ function Scene({
       daylight.setView(isPlan, isWalk);
       // The display-only closures don't appear in plans, exposed 3D views,
       // elevations, colliders, measurement surfaces or the model export.
-      upperEnvelope.visible = isWalk;
+      upperEnvelope.visible = isWalk && s.ceilings;
       windowLighting.setWalking(isWalk);
       bedroomDetails.lights.visible =
-        (isWalk || (!isPlan && floor !== "1" && !split)) && s.furniture && s.showOriginal;
+        (isWalk || (!isPlan && floor !== "1" && !split)) && s.showOriginal;
       referenceSurfaces.setSconces(bedroomDetails.lights.visible);
-      kitchenLights.visible = isWalk && s.furniture && s.showOriginal;
+      kitchenLights.visible = isWalk && s.showOriginal;
       office.lights.visible = isWalk;
       for (const light of garageLights) light.visible = isWalk;
       if (needsAppearance || lastVisibility !== s) {
@@ -1608,6 +1618,7 @@ function Scene({
           previous.furniture !== s.furniture ||
           previous.showOriginal !== s.showOriginal ||
           previous.equipment !== s.equipment ||
+          previous.ceilings !== s.ceilings ||
           previous.windows !== s.windows;
         needsAppearance = false;
         lastVisibility = preload ? undefined : s;
@@ -1616,16 +1627,18 @@ function Scene({
         needsDraw = true;
         referenceSurfaces.apply(
           (id, surface) =>
-            !s.design.rooms[id]?.[surface] && (surface !== "floor" || isWalk || id !== s.selected),
+            !s.design.rooms[id]?.[surface] &&
+            (surface !== "floor" || isWalk || id !== s.selected) &&
+            (surface !== "ceiling" || s.ceilings),
         );
         const customBedroomFurniture = !!s.design.rooms[BEDROOM]?.furniture.length;
-        bedroomFurniture.visible = !customBedroomFurniture;
+        bedroomFurniture.visible = s.furniture && s.showOriginal && !customBedroomFurniture;
         office.furniture.visible =
           s.furniture && s.showOriginal && !s.design.rooms["F1-OFFICE"]?.furniture.length;
         office.finishes.visible = isWalk;
         garage.furniture.visible =
           s.furniture && s.showOriginal && !s.design.rooms[spec.garage.roomId]?.furniture.length;
-        garage.fixtures.visible = !isPlan && (isWalk || s.ceilings);
+        garage.fixtures.visible = !isPlan;
         garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
@@ -1649,18 +1662,14 @@ function Scene({
             onFloor &&
             (k === "furniture"
               ? s.furniture && !obsolete && (s.showOriginal || o.userData.designFurniture === true)
-              : k === "bedroom-ceiling-fixture"
-                ? isWalk || s.ceilings
-                : k === "bedroom-decoration"
+              : k === "bedroom-ceiling-fixture" || k === "garage-fixture"
+                ? s.ceilings
+                : k === "bedroom-decoration" || k === "reference-decoration"
                   ? s.furniture && s.showOriginal
                   : k === "equipment" || k === "observed-equipment"
                     ? s.equipment
                     : (showElectrical ??
-                      (k === "ceiling"
-                        ? isWalk || s.ceilings
-                        : k === "window"
-                          ? s.windows
-                          : true)));
+                      (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
           if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
@@ -1854,13 +1863,15 @@ export default function Home() {
     [floor, setFloor] = useState<Floor>("1"),
     [view, setView] = useState<View>("orbit"),
     [split, setSplit] = useState(true),
-    [ceilings, setCeilings] = useState(false),
+    [ceilingPreference, setCeilings] = useState<boolean | null>(null),
     [furniture, setFurniture] = useState(true),
     [equipment, setEquipment] = useState(true),
     [electrical, setElectrical] = useState(true),
     [cut, setCut] = useState(false),
     [labels, setLabels] = useState(true),
     [windows, setWindows] = useState(true),
+    [showDoors, setShowDoors] = useState(true),
+    [layersOpen, setLayersOpen] = useState(false),
     [selected, setSelected] = useState(""),
     [side, setSide] = useState(true),
     [info, setInfo] = useState(false),
@@ -1891,6 +1902,33 @@ export default function Home() {
       /* Export remains available in browsers that block local storage. */
     }
   }, [design]);
+  const ceilings = ceilingPreference ?? view === "walk";
+  const layerPopup = useRef<HTMLDivElement>(null);
+  const layerButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!layersOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !layerPopup.current?.contains(target) &&
+        !layerButton.current?.contains(target)
+      )
+        setLayersOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setLayersOpen(false);
+      if (layerPopup.current?.contains(document.activeElement)) layerButton.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [layersOpen]);
   const currentRoom = spec.rooms.find((r) => r.id === selected);
   const visibleRooms = spec.rooms.filter((r) => floor === "all" || r.floor === Number(floor));
   const handleSelect = useCallback((id: string) => setSelected(id), []);
@@ -2012,7 +2050,6 @@ export default function Home() {
     setSelected(BEDROOM);
     setSide(false);
     setDesignOpen(false);
-    setFurniture(true);
     setShowOriginal(true);
     setView("walk");
     api.current?.bedroomShot(shot);
@@ -2022,7 +2059,6 @@ export default function Home() {
     setSelected(id);
     setSide(false);
     setDesignOpen(false);
-    setFurniture(true);
     setShowOriginal(true);
     setView("walk");
     api.current?.referenceShot(id);
@@ -2034,6 +2070,7 @@ export default function Home() {
     label: string,
   ) => (
     <button
+      type="button"
       className={"toggle-row " + (value ? "active" : "")}
       onClick={() => fn(!value)}
       aria-pressed={value}
@@ -2151,24 +2188,6 @@ export default function Home() {
               ))}
             </div>
             {view !== "walk" && (
-              <div className="visibility-panel">
-                <span className="eyebrow">ОТОБРАЖЕНИЕ</span>
-                {toggle(furniture, setFurniture, <Box size={17} />, "Мебель")}
-                {toggle(
-                  equipment,
-                  setEquipment,
-                  <Settings2 size={17} />,
-                  "Радиаторы и оборудование",
-                )}
-                {toggle(ceilings, setCeilings, <Layers3 size={17} />, "Потолки и скосы")}
-                {toggle(cut, setCut, <Scissors size={17} />, "Стены до 1,15 м")}
-                {toggle(labels, setLabels, <MousePointer2 size={17} />, "Названия комнат")}
-                {toggle(windows, setWindows, <Square size={17} />, "Остекление")}
-                {floor === "all" &&
-                  toggle(split, setSplit, <Layers3 size={17} />, "Разнести этажи")}
-              </div>
-            )}
-            {view !== "walk" && (
               <div className="sidebar-bottom">
                 <button onClick={() => setSettings(true)}>
                   <Settings2 size={17} />
@@ -2208,6 +2227,7 @@ export default function Home() {
               cut={cut}
               labels={labels}
               windows={windows}
+              showDoors={showDoors}
               selected={selected}
               onSelect={handleSelect}
               onReady={onReady}
@@ -2230,13 +2250,7 @@ export default function Home() {
                 <Box size={15} />
                 3D
               </button>
-              <button
-                className={view === "walk" ? "active" : ""}
-                onClick={() => {
-                  setView("walk");
-                  setFurniture(true);
-                }}
-              >
+              <button className={view === "walk" ? "active" : ""} onClick={() => setView("walk")}>
                 <Footprints size={15} /> Прогулка
               </button>
               <button
@@ -2317,6 +2331,19 @@ export default function Home() {
           )}
           {view !== "dimensions" && view !== "plan" && (
             <div className="viewport-tools">
+              <button
+                type="button"
+                className={layersOpen ? "layer-trigger active" : "layer-trigger"}
+                ref={layerButton}
+                aria-label="Слои"
+                aria-expanded={layersOpen}
+                aria-controls={layersOpen ? "display-layers" : undefined}
+                title="Слои отображения"
+                onClick={() => setLayersOpen((open) => !open)}
+              >
+                <Layers3 size={19} />
+                <span>Слои</span>
+              </button>
               <button title="Весь этаж в кадре · R" onClick={() => api.current?.home()}>
                 <Maximize size={19} />
               </button>
@@ -2353,6 +2380,35 @@ export default function Home() {
               <button title="Сохранить изображение" onClick={() => api.current?.screenshot()}>
                 <Camera size={19} />
               </button>
+            </div>
+          )}
+          {layersOpen && view !== "dimensions" && view !== "plan" && (
+            <div
+              id="display-layers"
+              className="visibility-panel layer-popover"
+              role="group"
+              aria-labelledby="display-layers-heading"
+              ref={layerPopup}
+            >
+              <h2 className="eyebrow" id="display-layers-heading">
+                Отображение
+              </h2>
+              {toggle(furniture, setFurniture, <Box size={17} />, "Мебель")}
+              {toggle(equipment, setEquipment, <Settings2 size={17} />, "Радиаторы и оборудование")}
+              {toggle(ceilings, setCeilings, <Layers3 size={17} />, "Потолки и скосы")}
+              <section className="visibility-group" aria-labelledby="aperture-layer-heading">
+                <h3 id="aperture-layer-heading">Окна и двери</h3>
+                {toggle(windows, setWindows, <Square size={17} />, "Окна")}
+                {toggle(showDoors, setShowDoors, <DoorClosed size={17} />, "Двери")}
+              </section>
+              {view !== "walk" && (
+                <div className="visibility-group">
+                  {toggle(cut, setCut, <Scissors size={17} />, "Стены до 1,15 м")}
+                  {toggle(labels, setLabels, <MousePointer2 size={17} />, "Названия комнат")}
+                  {floor === "all" &&
+                    toggle(split, setSplit, <Layers3 size={17} />, "Разнести этажи")}
+                </div>
+              )}
             </div>
           )}
           {view !== "dimensions" && view !== "plan" && measure && (
@@ -2401,10 +2457,12 @@ export default function Home() {
             <div className="walk-help">
               <Footprints size={17} />
               <span className="walk-desktop">
-                WASD или стрелки — идти · Shift — быстрее · мышь — смотреть · E или щелчок — дверь
+                WASD или стрелки — идти · Shift — быстрее · мышь — смотреть
+                {showDoors && " · E или щелчок — дверь"}
               </span>
               <span className="walk-touch">
-                Свайп слева — идти · справа — смотреть · тап по двери — открыть/закрыть
+                Свайп слева — идти · справа — смотреть
+                {showDoors && " · тап по двери — открыть/закрыть"}
               </span>
             </div>
           )}
@@ -2422,14 +2480,8 @@ export default function Home() {
               }}
               design={design}
               showOriginal={showOriginal}
-              onShowOriginal={(show) => {
-                setShowOriginal(show);
-                setFurniture(true);
-              }}
-              onChange={(next) => {
-                setDesign(next);
-                setFurniture(true);
-              }}
+              onShowOriginal={setShowOriginal}
+              onChange={setDesign}
               onClose={() => setDesignOpen(false)}
               onDownload={() =>
                 save(
