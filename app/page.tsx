@@ -8,6 +8,7 @@ import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
 import { createWalkthrough } from "./walkthrough";
+import { applyStairWallWash, createStairFinish, finishStairSlabReveal } from "./stair-finish";
 import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
@@ -1041,6 +1042,8 @@ function Scene({
           o.material.color.set(
             String(o.userData.wallId).startsWith("GARAGE-") ? 0xeeeeeb : 0xe4dbce,
           );
+        } else if (o.userData.kind === "stairs") {
+          o.material.color.set(0xf1ebe2);
         } else if (o.userData.kind === "ceiling") {
           o.material.color.set(0xe8dfd3);
           if (o.userData.floor === 1 && o.userData.roomId !== spec.garage.roomId) {
@@ -1102,6 +1105,8 @@ function Scene({
         o.userData.baseColor = o.material.color?.clone();
       }
     });
+    finishStairSlabReveal(root, spec);
+    applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
@@ -1137,6 +1142,9 @@ function Scene({
       )
         configureHouseMaterial(mesh, undefined, "plaster");
     });
+    const stairFinish = createStairFinish(spec);
+    floors[1].add(stairFinish.march);
+    floors[2].add(stairFinish.deck);
     const walk = createWalkthrough({
       camera,
       canvas: renderer.domElement,
@@ -1657,7 +1665,7 @@ function Scene({
             String(o.userData.floor) === floor ||
             (floor === "2" &&
               o.userData.floor === 1 &&
-              ["stairs", "rail", "stair-wall", "observed-stair-lead"].includes(k));
+              ["stairs", "rail", "stair-wall", "stair-finish", "observed-stair-lead"].includes(k));
           o.visible =
             onFloor &&
             (k === "furniture"
