@@ -1969,3 +1969,19 @@ p {
     display: none;
   }
 }
+
+/* Only shown when looking at an unobstructed door within reach. */
+.door-action:not([hidden]) {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: max(4.5rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 0.6rem 1rem;
+  min-height: 44px;
+  border: 1px solid #d6d6c9;
+  border-radius: 999px;
+  color: #23322a;
+  background: #fffffff2;
+  cursor: pointer;
+}

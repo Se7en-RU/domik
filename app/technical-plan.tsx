@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { layout as doorLayout, planSwings } from "./flush-doors";
 import type house from "../lib/house.json";
 import { pointInPolygon, roomInteriorPolygon, roomWallFaces } from "../lib/dimensions.mjs";
 import { garageWalls, stairLayout } from "../lib/layout.mjs";
@@ -66,6 +67,15 @@ function drawFloor(spec: Spec, floor: Level) {
       t: stairs.dividerThickness,
     });
   }
+  const swings = new Map<string, NonNullable<ReturnType<typeof doorLayout>>>();
+  for (const w of spec.walls) {
+    if (w.floor !== floor) continue;
+    for (const o of w.openings ?? []) {
+      const binding = planSwings[o.id],
+        swing = binding && doorLayout(w, o, binding);
+      if (swing) swings.set(o.id, swing);
+    }
+  }
   const drawn = walls.map(wallDrawing).filter((entry) => entry !== null);
   const points = [
     ...rooms.flatMap(({ polygon }) => polygon),
@@ -79,6 +89,7 @@ function drawFloor(spec: Spec, floor: Level) {
   return {
     rooms,
     drawn,
+    swings,
     stairs,
     faces,
     bounds: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] as const,
@@ -316,6 +327,7 @@ function FloorPlan({ floor, drawing }: { floor: Level; drawing: ReturnType<typeo
   const {
     rooms,
     drawn,
+    swings,
     stairs,
     faces,
     bounds: [left, top, right, bottom],
@@ -403,6 +415,22 @@ function FloorPlan({ floor, drawing }: { floor: Level; drawing: ReturnType<typeo
                 );
               }
               if (kind === "passage") return null;
+              const door = swings.get(openingId);
+              if (door) {
+                const { x, z, ux, uz, nx, nz, width: r } = door;
+                const endX = x + nx * r,
+                  endZ = z + nz * r;
+                const sweep = ux * nz - uz * nx > 0 ? 1 : 0;
+                return (
+                  <g key={openingId} className="technical-swing" data-opening={openingId}>
+                    <path d={`M${x} ${z} L${endX} ${endZ}`} />
+                    <path
+                      className="technical-swing-arc"
+                      d={`M${x + ux * r} ${z + uz * r} A${r} ${r} 0 0 ${sweep} ${endX} ${endZ}`}
+                    />
+                  </g>
+                );
+              }
               const [x1, y1] = at(from);
               const [x2, y2] = at(to);
               return (
