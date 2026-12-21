@@ -11,6 +11,7 @@ const layouts = new Map([
   ["F2-WIN01", { wall: "F2-W01", inside: 1, rails: [0.81] }],
   ["F2-WIN02", { wall: "F2-W01", inside: 1 }],
   ["F2-WIN03", { wall: "F2-W01", inside: 1, rails: [0.18, 0.81] }],
+  ["F2-WIN04", { wall: "F2-W02", inside: 1 }],
   ["F2-WIN05", { wall: "F2-W04", inside: -1, vertical: [], rails: [0.28] }],
   ["F2-WIN06", { wall: "F2-W04", inside: -1 }],
   ["F2-WIN07", { wall: "F2-W06", inside: -1, vertical: [] }],

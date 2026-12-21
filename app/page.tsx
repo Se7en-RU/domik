@@ -8,7 +8,7 @@ import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
 import { createWalkthrough } from "./walkthrough";
-import { applyStairWallWash, createStairFinish } from "./stair-finish";
+import { applyStairWallWash, createStairFinish, finishStairSlabReveal } from "./stair-finish";
 import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
@@ -1105,6 +1105,7 @@ function Scene({
         o.userData.baseColor = o.material.color?.clone();
       }
     });
+    finishStairSlabReveal(root, spec);
     applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
     const kitchenLights = applyKitchenReference(root, spec);

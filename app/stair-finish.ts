@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { stairDividerTop, stairLayout } from "../lib/layout.mjs";
 import type model from "../lib/house.json";
+import { configureHouseMaterial } from "./realistic-materials";
 
 type Spec = typeof model;
 type Point = [number, number, number];
@@ -229,6 +230,62 @@ function warmFinish(material: THREE.MeshStandardMaterial, wood = false) {
   };
 }
 
+// Only reassign the existing vertical triangles of the stair opening. Keep the
+// slab deck, underside, exterior, depth/shadows and support rays unchanged.
+export function finishStairSlabReveal(root: THREE.Object3D, spec: Spec) {
+  const slab = root.getObjectByName("F2-SLAB");
+  const wall = root.getObjectByName("F2-W02-0"); // Existing plaster on the stairway's window wall.
+  if (
+    !(slab instanceof THREE.Mesh) ||
+    !slab.parent ||
+    slab.geometry.index ||
+    !(wall instanceof THREE.Mesh) ||
+    !(wall.material instanceof THREE.MeshStandardMaterial)
+  )
+    return;
+  const g = slab.geometry;
+  const p = g.getAttribute("position");
+  const n = g.getAttribute("normal");
+  const { x, z, width, depth } = spec.stairVoid;
+  const eps = 1e-5;
+  const close = (a: number, b: number) => Math.abs(a - b) < eps;
+  const within = (value: number, min: number, max: number) =>
+    value >= min - eps && value <= max + eps;
+  const structural: number[] = [];
+  const plaster: number[] = [];
+  for (let i = 0; i < p.count; i += 3) {
+    const tri = [i, i + 1, i + 2];
+    const side =
+      Math.abs(n.getY(i)) < eps &&
+      tri.every((j) => within(p.getX(j), x, x + width) && within(p.getZ(j), z, z + depth)) &&
+      ([x, x + width].some((edge) => tri.every((j) => close(p.getX(j), edge))) ||
+        [z, z + depth].some((edge) => tri.every((j) => close(p.getZ(j), edge))));
+    (side ? plaster : structural).push(...tri);
+  }
+  if (!plaster.length || !structural.length) return;
+  const finish = g.clone();
+  // Preserve the model's back-facing winding at the void; both materials are
+  // double-sided and light the visible face with its inward-facing normal.
+  g.clearGroups();
+  g.setIndex(structural);
+  finish.clearGroups();
+  finish.setIndex(plaster);
+  const reveal = new THREE.Mesh(
+    finish,
+    new THREE.MeshStandardMaterial({ color: wall.material.color, side: wall.material.side }),
+  );
+  reveal.name = "F2-SLAB stair plaster reveal";
+  reveal.userData = { ...slab.userData, id: reveal.name, stairSlabReveal: true };
+  reveal.position.copy(slab.position);
+  reveal.quaternion.copy(slab.quaternion);
+  reveal.scale.copy(slab.scale);
+  reveal.castShadow = slab.castShadow;
+  reveal.receiveShadow = slab.receiveShadow;
+  configureHouseMaterial(reveal, undefined, "plaster");
+  slab.parent.add(reveal);
+  return reveal;
+}
+
 // A soft static reflection on only the staircase-facing halves of adjoining
 // walls. The window light and all hardware/observed circuits stay independent.
 export function applyStairWallWash(root: THREE.Object3D, spec: Spec) {
@@ -238,7 +295,7 @@ export function applyStairWallWash(root: THREE.Object3D, spec: Spec) {
   root.traverse((o) => {
     if (
       !(o instanceof THREE.Mesh) ||
-      !walls.has(o.userData.wallId) ||
+      (!walls.has(o.userData.wallId) && !o.userData.stairSlabReveal) ||
       !(o.material instanceof THREE.MeshStandardMaterial)
     )
       return;
@@ -290,6 +347,7 @@ export function createStairFinish(spec: Spec) {
   march.name = "Stair design · both marches and landing";
   deck.name = "Stair design · upper slab edge";
   const oak = oakMaterial();
+  const railOak = oak.clone(); // Same wood maps, without the LED bake made for treads.
   warmFinish(oak, true);
   const white = new THREE.MeshStandardMaterial({ color: 0xf4f1e9, roughness: 0.88 });
   warmFinish(white);
@@ -452,6 +510,16 @@ export function createStairFinish(spec: Spec) {
       h,
       d,
     ]);
+    if (m === railOak) {
+      // The texture's long grain follows the local length of all three beams.
+      const p = body.geometry.getAttribute("position");
+      const n = body.geometry.getAttribute("normal");
+      const uv = body.geometry.getAttribute("uv");
+      for (let i = 0; i < p.count; i++) {
+        const across = Math.abs(n.getY(i)) > Math.abs(n.getZ(i)) ? p.getZ(i) : p.getY(i);
+        uv.setXY(i, p.getX(i) / 1.53 + 0.5, across / 0.42 + 0.5);
+      }
+    }
     body.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.normalize());
     return body;
   }
@@ -459,8 +527,8 @@ export function createStairFinish(spec: Spec) {
   if (r.end - r.start > 0.2) {
     beam(
       march,
-      black,
-      "Black wall handrail",
+      railOak,
+      "Oak wall handrail",
       [r.start, r.railY(r.start), r.z - 0.057],
       [r.end, r.railY(r.end), r.z - 0.057],
       0.033,
@@ -503,8 +571,8 @@ export function createStairFinish(spec: Spec) {
   }
   beam(
     march,
-    black,
-    "Black upper flight handrail",
+    railOak,
+    "Oak upper flight handrail",
     [u.start, u.top(u.start), u.z],
     [u.end, u.top(u.end), u.z],
     0.026,
@@ -521,8 +589,8 @@ export function createStairFinish(spec: Spec) {
   );
   beam(
     deck,
-    black,
-    "Black upper landing handrail",
+    railOak,
+    "Oak upper landing handrail",
     [t.x, t.y, t.start],
     [t.x, t.y, t.end],
     0.026,
