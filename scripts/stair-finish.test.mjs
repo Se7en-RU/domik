@@ -9,7 +9,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
-      export { createStairFinish, stairFinishLayout, finishStairSlabReveal } from "./app/stair-finish";
+      export { createStairFinish, stairFinishLayout, finishStairSlabReveal, finishStairInterfloorWall, applyStairWallWash } from "./app/stair-finish";
       export { createWalkthrough } from "./app/walkthrough";
       export { stairDividerTop } from "./lib/layout.mjs";
       export { buildHouse } from "./lib/model.mjs";
@@ -30,6 +30,8 @@ const {
   buildHouse,
   createStairFinish,
   finishStairSlabReveal,
+  finishStairInterfloorWall,
+  applyStairWallWash,
   stairFinishLayout,
   createWalkthrough,
   stairDividerTop,
@@ -164,10 +166,49 @@ test("only the four existing stair slab reveals use matching wall plaster", () =
   }
 });
 
+test("the south wall skim spans both slab seams without moving any source mesh", () => {
+  const { root } = buildHouse(spec);
+  root.updateMatrixWorld(true);
+  const low = root.getObjectByName("F1-W15-0"),
+    upper = root.getObjectByName("F2-W14-1");
+  const original = [low, upper].map((m) => ({
+    mesh: m,
+    position: m.position.clone(),
+    geometry: m.geometry,
+  }));
+  const finish = finishStairInterfloorWall(root, spec);
+  assert.ok(finish);
+  const profile = new THREE.Box3().setFromObject(finish);
+  const sill = spec.parameters.groundHeight + spec.parameters.slabThickness;
+  assert.ok(Math.abs(profile.min.z - (spec.stairVoid.z + spec.stairVoid.depth)) < eps);
+  assert.ok(Math.abs(profile.max.z - profile.min.z) < eps);
+  assert.ok(profile.min.y < spec.parameters.groundHeight && profile.max.y > sill);
+  assert.ok(Math.abs(profile.max.x - 3.44) < eps && Math.abs(profile.min.x) < eps);
+  const normal = finish.geometry.getAttribute("normal");
+  assert.ok(normal.getZ(0) < -0.999);
+  assert.equal(finish.material.color.getHex(), low.material.color.getHex());
+  assert.equal(finish.castShadow, false);
+  assert.equal(finish.receiveShadow, true);
+  assert.equal(
+    new THREE.Raycaster(new THREE.Vector3(2, 3.1, 6), new THREE.Vector3(0, 0, 1)).intersectObject(
+      finish,
+    ).length,
+    0,
+  );
+  for (const { mesh, position, geometry } of original) {
+    assert.equal(mesh.geometry, geometry);
+    assert.ok(mesh.position.equals(position));
+  }
+  applyStairWallWash(root, spec);
+  assert.match(finish.material.customProgramCacheKey(), /plaster.*stair-reflected-fill/);
+  assert.match(upper.material.customProgramCacheKey(), /stair-reflected-fill/);
+});
+
 test("ordinary walking keeps 21 elevations and a line near the inner upper guard going both ways", () => {
   const { s } = stairFinishLayout(spec);
   const { root, floors } = buildHouse(spec);
   finishStairSlabReveal(root, spec);
+  finishStairInterfloorWall(root, spec);
   const { march, deck } = createStairFinish(spec);
   floors[1].add(march);
   floors[2].add(deck);
