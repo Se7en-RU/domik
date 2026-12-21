@@ -107,7 +107,8 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
       pivot.name = "FlushDoor:" + d.id;
       pivot.position.set(d.x, d.low, d.z);
       frame.name = "FlushFrame:" + d.id;
-      frame.position.set(d.cx, o.sill, d.cz);
+      const framePose = new THREE.Matrix4().makeRotationY(-Math.atan2(d.uz, d.ux));
+      framePose.setPosition(d.cx, o.sill, d.cz);
       const metal = new THREE.MeshStandardMaterial({
         color: 0x282624,
         roughness: 0.48,
@@ -131,6 +132,17 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
           doorId: d.id,
         };
         mesh.castShadow = mesh.receiveShadow = true;
+        if (fixed) {
+          // The measured wall's vertices are already in floor coordinates.
+          // Bake infill vertices to the same Float32 grid before rasterization:
+          // separate GPU transforms at a shared edge can leave a one-pixel crack.
+          const local = mesh.matrix.compose(mesh.position, mesh.quaternion, mesh.scale);
+          const baked = framePose.clone().multiply(local);
+          mesh.geometry.applyMatrix4(baked);
+          mesh.userData.bakedFinishPose = baked;
+          mesh.position.set(0, 0, 0);
+          mesh.updateMatrix();
+        }
         (fixed ? frame : pivot).add(mesh);
         if (!fixed) leaves.push(mesh);
         return mesh;
@@ -152,20 +164,23 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
               ),
           )?.id,
       );
-      finishes.push({ panel, sides });
-      // These small finish infills live entirely inside the original aperture.
-      // Set back a fraction of a millimetre to avoid coincident faces at seams.
-      const retain = (panel: (typeof finishes)[number]["panel"]) => finishes.push({ panel, sides });
-      const depth = w.t - 0.0004;
+      const matchWall = (body: (typeof finishes)[number]["panel"]) => {
+        finishes.push({ panel: body, sides });
+        body.userData.doorFinishRooms = sides;
+      };
+      matchWall(panel);
+      // A continuous wall plane on both sides. The full-width head has no
+      // vertical internal joins above the leaf; keep only the leaf clearances.
+      const jambHeight = o.height - d.header;
       if (d.jamb > 0.0005)
         for (const side of [-1, 1]) {
-          retain(
+          matchWall(
             box(
               d.jamb,
-              o.height,
-              depth,
+              jambHeight,
+              w.t,
               (side * (o.width - d.jamb)) / 2,
-              o.height / 2,
+              jambHeight / 2,
               0,
               plaster(),
               true,
@@ -173,18 +188,7 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
           );
         }
       if (d.header > 0.0005)
-        retain(
-          box(
-            o.width - 2 * d.jamb,
-            d.header,
-            depth,
-            0,
-            o.height - d.header / 2,
-            0,
-            plaster(),
-            true,
-          ),
-        );
+        matchWall(box(o.width, d.header, w.t, 0, o.height - d.header / 2, 0, plaster(), true));
 
       for (const side of [-1, 1]) {
         box(0.022, 0.032, 0.048, d.width - 0.07, 1.025, faceCenter + side * (T / 2 + 0.024), metal);
@@ -199,7 +203,6 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         );
       }
       pivot.rotation.y = -Math.atan2(d.uz, d.ux);
-      frame.rotation.y = pivot.rotation.y;
       floors[d.floor].add(pivot, frame);
       entries.set(d.id, { d, pivot, angle: 0, target: 0 });
     }
@@ -241,13 +244,26 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         const tints = sides.map((id) => (id ? rooms[id]?.walls : undefined));
         const tinted = tints.some(Boolean);
         if (tinted) {
-          const normals = panel.geometry.attributes.normal;
+          const { normal: normals, position: positions } = panel.geometry.attributes;
           const values = new Float32Array(normals.count * 3);
+          const faceAxis = new THREE.Vector3(0, 0, 1);
+          const center = new THREE.Vector3();
+          if (panel.userData.bakedFinishPose) {
+            faceAxis.transformDirection(panel.userData.bakedFinishPose);
+            center.setFromMatrixPosition(panel.userData.bakedFinishPose);
+          }
+          const sideColors = tints.map((tint) => (tint ? new THREE.Color(tint) : base));
+          const vertex = new THREE.Vector3();
           for (let i = 0; i < normals.count; i++) {
-            const z = normals.getZ(i),
-              tint = z > 0.5 ? tints[0] : z < -0.5 ? tints[1] : undefined;
-            color.copy(base);
-            if (tint) color.set(tint);
+            // Derive edge tint from the two actual faces. An unpainted bevel
+            // would leave a bright beige stripe beside a darker painted leaf.
+            vertex.fromBufferAttribute(positions, i).sub(center);
+            const t = THREE.MathUtils.clamp(
+              vertex.dot(faceAxis) / panel.geometry.parameters.depth + 0.5,
+              0,
+              1,
+            );
+            color.copy(sideColors[1]).lerp(sideColors[0], t);
             color.toArray(values, 3 * i);
           }
           panel.geometry.setAttribute("color", new THREE.BufferAttribute(values, 3));
