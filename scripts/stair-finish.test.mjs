@@ -9,7 +9,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
-      export { createStairFinish, stairFinishLayout } from "./app/stair-finish";
+      export { createStairFinish, stairFinishLayout, finishStairSlabReveal } from "./app/stair-finish";
       export { createWalkthrough } from "./app/walkthrough";
       export { stairDividerTop } from "./lib/layout.mjs";
       export { buildHouse } from "./lib/model.mjs";
@@ -29,6 +29,7 @@ const {
   spec,
   buildHouse,
   createStairFinish,
+  finishStairSlabReveal,
   stairFinishLayout,
   createWalkthrough,
   stairDividerTop,
@@ -88,7 +89,7 @@ test("glass guards the open flank and short upper edge, never the existing upper
   assert.ok(Math.abs(slab.geometry.boundingBox.min.x - landingRail.x) < eps);
   assert.ok(Math.abs(upperRail.top(upperRail.end) - (s.upperLevel + landingRail.y)) < eps);
   for (const o of [
-    ...march.children.filter((m) => m.name === "Black upper flight handrail"),
+    ...march.children.filter((m) => m.name === "Oak upper flight handrail"),
     ...deck.children,
   ]) {
     if (o.userData.kind !== "rail") continue;
@@ -96,23 +97,77 @@ test("glass guards the open flank and short upper edge, never the existing upper
   }
 });
 
-test("all three stair handrails share matte black while the oak treads retain their grain", () => {
+test("all three handrails share the tread oak maps with lengthwise grain and no LED bake", () => {
   const { march, deck } = createStairFinish(spec);
-  const low = march.getObjectByName("Black wall handrail");
-  const upper = march.getObjectByName("Black upper flight handrail");
-  const landing = deck.getObjectByName("Black upper landing handrail");
+  const low = march.getObjectByName("Oak wall handrail");
+  const upper = march.getObjectByName("Oak upper flight handrail");
+  const landing = deck.getObjectByName("Oak upper landing handrail");
   assert.equal(upper.material, low.material);
   assert.equal(landing.material, low.material);
-  assert.equal(low.material.color.getHex(), 0x20201f);
-  assert.ok(low.material.roughness >= 0.8);
-  assert.equal(low.material.map, null);
   const tread = march.getObjectByName("Straight oak");
-  assert.ok(tread.material.map && tread.material.bumpMap);
+  assert.equal(low.material.map, tread.material.map);
+  assert.equal(low.material.bumpMap, tread.material.bumpMap);
+  assert.equal(low.material.roughness, tread.material.roughness);
+  assert.notEqual(low.material.customProgramCacheKey(), tread.material.customProgramCacheKey());
+  for (const rail of [low, upper, landing]) {
+    const p = rail.geometry.attributes.position,
+      uv = rail.geometry.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      assert.ok(Math.abs(uv.getX(i) - (p.getX(i) / 1.53 + 0.5)) < eps);
+    }
+  }
+  assert.equal(march.getObjectByName("Handrail wall bracket").material.color.getHex(), 0x20201f);
+});
+
+test("only the four existing stair slab reveals use matching wall plaster", () => {
+  const { root } = buildHouse(spec);
+  const slab = root.getObjectByName("F2-SLAB");
+  const original = slab.geometry.attributes.position.array.slice();
+  const wall = root.getObjectByName("F2-W02-0");
+  wall.material = new THREE.MeshStandardMaterial({ color: 0xe4dbce, side: THREE.DoubleSide });
+  const reveal = finishStairSlabReveal(root, spec);
+  const normal = reveal.geometry.attributes.normal;
+  const pos = reveal.geometry.attributes.position;
+  const applied = Array.from(reveal.geometry.index.array);
+  const remaining = Array.from(slab.geometry.index.array);
+  assert.equal(applied.length, 24);
+  assert.deepEqual(
+    [...applied, ...remaining].sort((a, b) => a - b),
+    [...original.keys()].filter((i) => i % 3 === 0).map((i) => i / 3),
+  );
+  assert.deepEqual(pos.array, original);
+  assert.deepEqual(slab.geometry.attributes.position.array, original);
+  assert.equal(reveal.material.color.getHex(), wall.material.color.getHex());
+  assert.match(reveal.material.customProgramCacheKey(), /plaster/);
+  assert.equal(reveal.castShadow, slab.castShadow);
+  assert.equal(reveal.receiveShadow, slab.receiveShadow);
+  assert.equal(reveal.userData.kind, "slab");
+  const { x, z, width, depth } = spec.stairVoid;
+  for (const k of applied) {
+    assert.ok(Math.abs(normal.getY(k)) < eps);
+    const px = pos.getX(k),
+      pz = pos.getZ(k);
+    assert.ok(px >= x - eps && px <= x + width + eps && pz >= z - eps && pz <= z + depth + eps);
+  }
+  for (const [a, b] of [
+    [x, z + depth / 2],
+    [x + width, z + depth / 2],
+    [x + width / 2, z],
+    [x + width / 2, z + depth],
+  ]) {
+    const hits = new THREE.Raycaster(
+      new THREE.Vector3(x + width / 2, spec.parameters.groundHeight + 0.1, z + depth / 2),
+      new THREE.Vector3(a - x - width / 2, 0, b - z - depth / 2).normalize(),
+    );
+    root.updateMatrixWorld(true);
+    assert.equal(hits.intersectObjects([reveal, slab], false)[0].object, reveal);
+  }
 });
 
 test("ordinary walking keeps 21 elevations and a line near the inner upper guard going both ways", () => {
   const { s } = stairFinishLayout(spec);
   const { root, floors } = buildHouse(spec);
+  finishStairSlabReveal(root, spec);
   const { march, deck } = createStairFinish(spec);
   floors[1].add(march);
   floors[2].add(deck);

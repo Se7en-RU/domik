@@ -109,8 +109,31 @@ test("visual window refinements preserve the glazing and wall meshes and keep fu
   assert.ok(!model.root.getObjectByName("F2-WIN07-mullion-0"));
   assert.ok(model.root.getObjectByName("F2-WIN03-as-built-rail-0-0"));
   assert.ok(model.root.getObjectByName("F2-WIN03-as-built-rail-1-0"));
-  const unaffected = model.root.getObjectByName("F2-WIN04-mullion-0");
-  assert.ok(unaffected && !unaffected.userData.asBuiltWindow);
+  const stairGlazing = model.root.getObjectByName("F2-WIN04");
+  const rails = stairGlazing.parent.children.filter((part) =>
+    /^F2-WIN04-(mullion|frame)-/.test(part.name),
+  );
+  assert.equal(rails.length, 5);
+  const outsideStair = model.materials.frame.color;
+  const insideStair = new THREE.Color(0xf0eee8);
+  for (const frame of rails) {
+    assert.ok(frame.userData.asBuiltWindow);
+    const { position, color } = frame.geometry.attributes;
+    const edge = frame.geometry.parameters.width / 2;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      if (Math.abs(x - edge) <= 1e-6) {
+        assert.ok(Math.abs(color.getX(i) - insideStair.r) < 1e-6);
+        assert.ok(Math.abs(color.getY(i) - insideStair.g) < 1e-6);
+        assert.ok(Math.abs(color.getZ(i) - insideStair.b) < 1e-6);
+      }
+      if (x <= 1e-6) {
+        assert.ok(Math.abs(color.getX(i) - outsideStair.r) < 1e-6);
+        assert.ok(Math.abs(color.getY(i) - outsideStair.g) < 1e-6);
+        assert.ok(Math.abs(color.getZ(i) - outsideStair.b) < 1e-6);
+      }
+    }
+  }
   for (const [id, [geometry, material, matrix]] of original) {
     const instance = model.root.getObjectByName(id);
     assert.equal(instance.geometry, geometry, id);
