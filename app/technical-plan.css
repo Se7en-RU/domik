@@ -237,3 +237,14 @@
 .technical-dimension-room text {
   stroke: #f7fafb;
 }
+
+.technical-swing path {
+  fill: none;
+  stroke: #53675c;
+  stroke-width: 1.15;
+  vector-effect: non-scaling-stroke;
+}
+.technical-swing .technical-swing-arc {
+  stroke-width: 0.8;
+  opacity: 0.63;
+}

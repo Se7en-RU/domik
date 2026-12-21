@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
+import { createFlushDoors } from "./flush-doors";
 import { createWalkthrough } from "./walkthrough";
 import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
@@ -1123,7 +1124,56 @@ function Scene({
       garage.furniture,
       garage.fixtures,
     );
-    const walk = createWalkthrough({ camera, canvas: renderer.domElement, root });
+    const doors = createFlushDoors(spec, floors);
+    root.traverse((mesh) => {
+      if (
+        mesh instanceof THREE.Mesh &&
+        (mesh.name.startsWith("FlushPanel:") || mesh.userData.kind === "flush-frame")
+      )
+        configureHouseMaterial(mesh, undefined, "plaster");
+    });
+    const walk = createWalkthrough({
+      camera,
+      canvas: renderer.domElement,
+      root,
+      doorBlocks: doors.blocks,
+    });
+    const doorAction = document.createElement("button");
+    doorAction.className = "door-action";
+    doorAction.type = "button";
+    doorAction.hidden = true;
+    el.appendChild(doorAction);
+    let lastDoorTime = 0,
+      lastDoorShadow = 0,
+      doorShadowPending = false;
+    function doorAt(x: number, y: number) {
+      if (latest.current.view !== "walk") return;
+      return doors.target(camera, x, y);
+    }
+    function operateDoor(x = 0, y = 0) {
+      const id = doorAt(x, y);
+      if (id) {
+        doors.toggle(id);
+        needsDraw = true;
+        return true;
+      }
+      return false;
+    }
+    doorAction.onclick = () => operateDoor();
+    const doorKey = (event: KeyboardEvent) => {
+      if (
+        event.code !== "KeyE" ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest("input,textarea,select,[contenteditable=true]"))
+      )
+        return;
+      if (operateDoor()) event.preventDefault();
+    };
+    window.addEventListener("keydown", doorKey);
     const upperEnvelope = createUpperEnvelope(spec, floors[2]);
     upperEnvelope.traverse((object) => {
       if (object instanceof THREE.Mesh) configureHouseMaterial(object, undefined, "plaster");
@@ -1234,16 +1284,32 @@ function Scene({
         return true;
       });
     };
+    let tap: number | null = null;
     const pointerDown = (e: PointerEvent) => {
       down = [e.clientX, e.clientY];
+      tap = e.isPrimary && e.button === 0 ? e.pointerId : null;
+    };
+    const cancelDoorTap = () => {
+      tap = null;
+    };
+    const trackDoorTap = (e: PointerEvent) => {
+      if (tap === e.pointerId && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5)
+        cancelDoorTap();
     };
     const pointerUp = (e: PointerEvent) => {
-      if (
-        latest.current.view === "walk" ||
-        e.button !== 0 ||
-        Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5
-      )
+      const tapped = tap === e.pointerId;
+      tap = null;
+      if (latest.current.view === "walk") {
+        if (tapped && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) <= 5) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          operateDoor(
+            ((e.clientX - rect.left) * 2) / rect.width - 1,
+            1 - ((e.clientY - rect.top) * 2) / rect.height,
+          );
+        }
         return;
+      }
+      if (e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
       const hit = pick(e);
       if (!hit) return;
       if (!measureMode) {
@@ -1278,6 +1344,8 @@ function Scene({
         el.style.cursor = "grab";
       } else latest.current.onMeasure("Укажите вторую точку на полу");
     };
+    renderer.domElement.addEventListener("pointermove", trackDoorTap);
+    renderer.domElement.addEventListener("pointercancel", cancelDoorTap);
     renderer.domElement.addEventListener("pointerdown", pointerDown);
     renderer.domElement.addEventListener("pointerup", pointerUp);
     const target = new THREE.Vector3(4.4, 2.1, 4.9);
@@ -1465,6 +1533,7 @@ function Scene({
         spec.parameters.groundHeight + spec.parameters.slabThickness + (split ? 4.8 : 0);
       if (shownDesign !== s.design) {
         interior.apply(s.design);
+        doors.paint(s.design.rooms);
         shownDesign = s.design;
         visibleMeshes = [];
         root.traverse((o) => {
@@ -1607,6 +1676,8 @@ function Scene({
             [
               "wall",
               "garage-wall-finish",
+              "flush-door",
+              "flush-frame",
               "window",
               "stair-wall",
               "electrical",
@@ -1634,6 +1705,28 @@ function Scene({
           }
         }
       }
+      if (!preload) {
+        const now = performance.now() / 1000;
+        const moving = doors.advance(
+          Math.max(0, Math.min(0.06, now - lastDoorTime)),
+          isWalk ? camera.position : undefined,
+        );
+        if (moving) {
+          needsDraw = true;
+          doorShadowPending = true;
+        }
+        // Do not rebuild static irradiance or contact textures as the leaf moves.
+        // Refresh direct shadows at a bounded cadence and once at the final angle.
+        if (doorShadowPending && (!moving || now - lastDoorShadow >= 0.1)) {
+          daylight.invalidateShadows();
+          windowLighting.invalidateDirectShadows();
+          lastDoorShadow = now;
+          doorShadowPending = false;
+          needsDraw = true;
+        }
+        lastDoorTime = now;
+        if (!isWalk) doorAction.hidden = true;
+      }
       if (isWalk) windowLighting.bakeContacts(root, levelTwo);
       if (preload) {
         warmWalk();
@@ -1645,6 +1738,15 @@ function Scene({
         camera.quaternion.equals(lastCameraRotation)
       )
         return;
+      if (isWalk) {
+        const id = doorAt(0, 0);
+        const door = id ? doors.entries.get(id) : undefined;
+        doorAction.hidden = !door;
+        if (door) {
+          doorAction.dataset.door = door.d.id;
+          doorAction.textContent = door.target === 0 ? "Открыть дверь" : "Закрыть дверь";
+        }
+      }
       needsDraw = false;
       lastCameraPosition.copy(camera.position);
       lastCameraRotation.copy(camera.quaternion);
@@ -1700,6 +1802,10 @@ function Scene({
       controls.removeEventListener("start", stopCameraTransition);
       controls.dispose();
       walk.dispose();
+      window.removeEventListener("keydown", doorKey);
+      renderer.domElement.removeEventListener("pointermove", trackDoorTap);
+      renderer.domElement.removeEventListener("pointercancel", cancelDoorTap);
+      doorAction.remove();
       interior.dispose();
       referenceSurfaces.dispose();
       windowLighting.dispose();
@@ -2295,9 +2401,11 @@ export default function Home() {
             <div className="walk-help">
               <Footprints size={17} />
               <span className="walk-desktop">
-                WASD или стрелки — идти · Shift — быстрее · мышь — смотреть
+                WASD или стрелки — идти · Shift — быстрее · мышь — смотреть · E или щелчок — дверь
               </span>
-              <span className="walk-touch">Свайп слева — идти · справа — смотреть</span>
+              <span className="walk-touch">
+                Свайп слева — идти · справа — смотреть · тап по двери — открыть/закрыть
+              </span>
             </div>
           )}
           {designOpen && view !== "dimensions" && view !== "plan" && (

@@ -188,6 +188,9 @@ export function createWindowLighting(
       dirty = true;
       for (const key of keys) key.shadow.needsUpdate = true;
     },
+    invalidateDirectShadows() {
+      for (const key of keys) key.shadow.needsUpdate = true;
+    },
     setWalking(walk: boolean) {
       active.value = group.visible = walk;
     },

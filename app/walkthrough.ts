@@ -5,7 +5,7 @@ const RADIUS = 0.18;
 const STEP_UP = 0.24;
 const STEP_DOWN = 0.29;
 const floors = new Set(["slab", "room", "stairs"]);
-const blockers = new Set(["wall", "stair-wall", "window", "rail"]);
+const blockers = new Set(["wall", "stair-wall", "window", "rail", "flush-frame"]);
 const keys = new Set([
   "KeyW",
   "KeyA",
@@ -19,11 +19,16 @@ const keys = new Set([
   "ShiftRight",
 ]);
 type Gesture = { look: boolean; x: number; y: number; startX: number; startY: number };
-type Options = { camera: THREE.PerspectiveCamera; canvas: HTMLCanvasElement; root: THREE.Object3D };
+type Options = {
+  camera: THREE.PerspectiveCamera;
+  canvas: HTMLCanvasElement;
+  root: THREE.Object3D;
+  doorBlocks?: (x: number, z: number, ground: number, radius: number) => boolean;
+};
 
 // Use the actual split wall meshes and surfaces, not room rectangles. Doorways
 // therefore stay open, and the same staircase treads used by the drawings carry the camera.
-export function createWalkthrough({ camera, canvas, root }: Options) {
+export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options) {
   let active = false;
   let previousTime = 0;
   let yaw = Math.PI;
@@ -83,12 +88,15 @@ export function createWalkthrough({ camera, canvas, root }: Options) {
   }
 
   function blocked(x: number, z: number, y: number) {
-    return boxes.some((box) => {
-      if (box.max.y <= y + 0.105 || box.min.y >= y + EYE + 0.07) return false;
-      const dx = x - THREE.MathUtils.clamp(x, box.min.x, box.max.x);
-      const dz = z - THREE.MathUtils.clamp(z, box.min.z, box.max.z);
-      return dx * dx + dz * dz < RADIUS * RADIUS;
-    });
+    return (
+      doorBlocks?.(x, z, y, RADIUS) ||
+      boxes.some((box) => {
+        if (box.max.y <= y + 0.105 || box.min.y >= y + EYE + 0.07) return false;
+        const dx = x - THREE.MathUtils.clamp(x, box.min.x, box.max.x);
+        const dz = z - THREE.MathUtils.clamp(z, box.min.z, box.max.z);
+        return dx * dx + dz * dz < RADIUS * RADIUS;
+      })
+    );
   }
 
   function place(x: number, z: number, floor: 1 | 2 = 1) {
