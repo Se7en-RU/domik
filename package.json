@@ -8,7 +8,7 @@
     "build": "node scripts/build.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/roomplan.test.mjs scripts/electrical.test.mjs scripts/ai.test.mjs scripts/walkthrough.test.mjs scripts/upper-envelope.test.mjs scripts/as-built.test.mjs scripts/technical-plan.test.mjs scripts/render-light.test.mjs scripts/floor-finish.test.mjs scripts/flush-doors.test.mjs scripts/stair-finish.test.mjs scripts/baseboards.test.mjs scripts/bathroom-fixtures.test.mjs && node scripts/validate-model.mjs",
+    "test": "node --test scripts/roomplan.test.mjs scripts/electrical.test.mjs scripts/ai.test.mjs scripts/walkthrough.test.mjs scripts/upper-envelope.test.mjs scripts/as-built.test.mjs scripts/technical-plan.test.mjs scripts/render-light.test.mjs scripts/floor-finish.test.mjs scripts/flush-doors.test.mjs scripts/stair-finish.test.mjs scripts/baseboards.test.mjs scripts/bathroom-fixtures.test.mjs scripts/garage-steps.test.mjs && node scripts/validate-model.mjs",
     "measurements:audit": "node scripts/roomplan-audit.mjs",
     "measurements:apply": "node scripts/roomplan-audit.mjs --apply",
     "measurements:apply-heights": "node scripts/roomplan/apply-heights.mjs",
