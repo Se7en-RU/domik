@@ -53,7 +53,11 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     if (floors.has(object.userData.kind)) walkable.push(object);
-    if (blockers.has(object.userData.kind)) {
+    if (
+      blockers.has(object.userData.kind) ||
+      (object.userData.kind === "bathroom-installation" &&
+        object.userData.fixturePart === "service-chase")
+    ) {
       collisionMeshes.push(object);
       boxes.push(new THREE.Box3());
     }

@@ -18,6 +18,8 @@ import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
+import { installWallHungToilets } from "./bathroom-fixtures";
+import { addBaseboards } from "./baseboards";
 import { createDaylight } from "./daylight";
 import { createWindowLighting, type WindowEmitter } from "./window-light";
 import { configureThinGlazing } from "./window-glazing";
@@ -1113,6 +1115,7 @@ function Scene({
     finishStairInterfloorWall(root, spec);
     applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
+    installWallHungToilets(root, spec);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
     const supersededElectrical = new Set(
@@ -1140,11 +1143,9 @@ function Scene({
       garage.fixtures,
     );
     const doors = createFlushDoors(spec, floors);
+    addBaseboards(spec, floors);
     root.traverse((mesh) => {
-      if (
-        mesh instanceof THREE.Mesh &&
-        (mesh.name.startsWith("FlushPanel:") || mesh.userData.kind === "flush-frame")
-      )
+      if (mesh instanceof THREE.Mesh && mesh.name.startsWith("DoorWallInfill:"))
         configureHouseMaterial(mesh, undefined, "plaster");
     });
     const stairFinish = createStairFinish(spec);
@@ -1704,6 +1705,8 @@ function Scene({
               "garage-wall-finish",
               "flush-door",
               "flush-frame",
+              "door-casing",
+              "bathroom-installation",
               "window",
               "stair-wall",
               "electrical",

@@ -3,9 +3,16 @@ import { pointInPolygon } from "../lib/dimensions.mjs";
 import type originalSpec from "../lib/house.json";
 import { sconceWallIrradiance, wallChart } from "./bedroom-fixtures";
 import { floorSeams } from "./floor-seams";
+import {
+  createPorcelainMaterial,
+  porcelainUV,
+  tiledFloor,
+  wetWall,
+  type Porcelain,
+} from "./porcelain";
 
 type Spec = typeof originalSpec;
-type Finish = "oak" | "garage-tile" | "olive" | "plaster" | "ceiling";
+type Finish = Porcelain | "oak" | "garage-tile" | "olive" | "plaster" | "ceiling";
 const ROOM = "F2-BED";
 const PERIOD = 16;
 const BOARD = 0.095;
@@ -261,28 +268,39 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       proposed: THREE.MeshStandardMaterial;
     }
   >();
-  const mats = new Map<Finish, THREE.MeshStandardMaterial>();
+  const mats = new Map<string, THREE.MeshStandardMaterial>();
   let plaster: ReturnType<typeof limewashTextures> | undefined;
   const owned = new Set<THREE.Texture>();
-  const sources: THREE.Mesh[] = [];
+  const decoratedRooms = spec.rooms.filter((r) => r.id === ROOM || wetWall(r.id));
+  const sources: { body: THREE.Mesh; roomId: string }[] = [];
+  const floorFinish = (id: string): Finish =>
+    id === spec.garage.roomId ? "garage-tile" : tiledFloor(id) ? "stone-floor" : "oak";
+  const porcelain = (finish: Finish): finish is Porcelain =>
+    finish === "stone-floor" || finish === "bath-wall" || finish === "boiler-wall";
+  const floorUV = (finish: Finish, x: number, z: number) =>
+    finish === "garage-tile"
+      ? tileUV(x, z)
+      : finish === "stone-floor"
+        ? porcelainUV(finish, new THREE.Vector3(x, 0, z), upward)
+        : oakUV(x, z);
+
   const doorSurfaces: THREE.Mesh<THREE.BoxGeometry>[] = [];
   const upward = new THREE.Vector3(0, 1, 0);
   root.traverse((object) => {
     if (
       object instanceof THREE.Mesh &&
       object.geometry instanceof THREE.BoxGeometry &&
-      object.userData.doorFinishRooms?.includes(ROOM)
+      object.userData.doorFinishRooms?.some((id: string) => id === ROOM || wetWall(id))
     )
       doorSurfaces.push(object);
-    if (
-      object instanceof THREE.Mesh &&
-      (object.userData.kind === "room" ||
-        (room &&
-          object.userData.floor === room.floor &&
-          ((object.userData.kind === "ceiling" && object.userData.roomId === ROOM) ||
-            (object.userData.kind === "wall" && object.userData.wallId))))
-    )
-      sources.push(object);
+    if (!(object instanceof THREE.Mesh)) return;
+    const { kind, floor, roomId, wallId } = object.userData;
+    if (kind === "wall" && wallId) {
+      for (const r of decoratedRooms)
+        if (r.floor === floor) sources.push({ body: object, roomId: r.id });
+    } else if (kind === "room" || (kind === "ceiling" && roomId === ROOM)) {
+      sources.push({ body: object, roomId });
+    }
   });
   const a = new THREE.Vector3(),
     b = new THREE.Vector3(),
@@ -290,10 +308,14 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   const normal = new THREE.Vector3(),
     scratch = new THREE.Vector3();
 
-  function material(finish: Finish) {
-    let source = mats.get(finish);
+  function material(finish: Finish, floor = 0) {
+    // Wall clipping planes differ by storey in a cutaway. Floor skins don't clip.
+    const key = finish === "bath-wall" || finish === "boiler-wall" ? finish + floor : finish;
+    let source = mats.get(key);
     if (source) return source;
-    if (finish === "oak") {
+    if (porcelain(finish)) {
+      source = createPorcelainMaterial(finish);
+    } else if (finish === "oak") {
       const maps = oakTextures();
       for (const map of Object.values(maps)) owned.add(map);
       source = new THREE.MeshPhysicalMaterial({
@@ -335,13 +357,13 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       source.lightMapIntensity = 9.0;
     }
     source.name = `Reference finish ${finish}`;
-    mats.set(finish, source);
+    mats.set(key, source);
     return source;
   }
 
-  for (const body of sources) {
+  for (const { body, roomId } of sources) {
     const { kind, floor } = body.userData;
-    const roomId: string = kind === "wall" ? ROOM : body.userData.roomId;
+    const owner = kind === "wall" ? decoratedRooms.find((r) => r.id === roomId) : undefined;
     const pos = body.geometry.getAttribute("position");
     if (!pos || body.geometry.getIndex()) continue;
     const limits = new Map<string, [number, number]>();
@@ -367,10 +389,10 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       let finish: Finish;
       let direction: THREE.Vector3;
       if (kind === "wall") {
-        if (!room) continue;
+        if (!owner) continue;
         if (Math.abs(normal.y) > 0.1) continue;
         // A structural triangle can span several rooms. Clip against the
-        // bedroom's edge coordinates before marking the inward-facing portion.
+        // room's edge coordinates before marking the inward-facing portion.
         const axis = Math.abs(normal.x) > Math.abs(normal.z) ? "z" : "x";
         const along = [a[axis], b[axis], c[axis]];
         const min = Math.min(...along),
@@ -378,7 +400,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         const breakpoints = [
           min,
           ...new Set(
-            room.polygon
+            owner.polygon
               .map(([rx, rz]) => (axis === "x" ? rx : rz))
               .filter((value) => value > min && value < max),
           ),
@@ -394,7 +416,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
           const pz = axis === "z" ? middle : z;
           if (
             ![0.012, 0.028, 0.055].some((d) =>
-              pointInPolygon([px + normal.x * d, pz + normal.z * d], room.polygon),
+              pointInPolygon([px + normal.x * d, pz + normal.z * d], owner.polygon),
             )
           )
             continue;
@@ -403,7 +425,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
             triangles.push(clipped[0], clipped[k], clipped[k + 1]);
         }
         if (!triangles.length) continue;
-        finish = Math.abs(x - accentX) < 0.08 && normal.x < -0.8 ? "olive" : "plaster";
+        finish =
+          wetWall(roomId) ??
+          (Math.abs(x - accentX) < 0.08 && normal.x < -0.8 ? "olive" : "plaster");
         direction = normal;
       } else {
         const isFloor = kind === "room";
@@ -414,7 +438,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
           )
         )
           continue;
-        finish = isFloor ? (roomId === spec.garage.roomId ? "garage-tile" : "oak") : "ceiling";
+        finish = isFloor ? floorFinish(roomId) : "ceiling";
         if (normal.y > 0 !== isFloor) normal.negate();
         direction = isFloor ? upward : normal;
       }
@@ -429,7 +453,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
           p.z + direction.z * FINISH_LIFT,
         );
         attrs.normals.push(normal.x, normal.y, normal.z);
-        if (finish === "oak") {
+        if (porcelain(finish)) {
+          attrs.uvs.push(...porcelainUV(finish, p, normal));
+        } else if (finish === "oak") {
           attrs.uvs.push(...oakUV(p.x, p.z));
         } else if (finish === "garage-tile") {
           attrs.uvs.push(...tileUV(p.x, p.z));
@@ -455,7 +481,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
           lightUV.push(positions[i + 2] / wallChart.width, positions[i + 1] / wallChart.height);
         geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(lightUV, 2));
       }
-      const proposed = material(finish);
+      const proposed = material(finish, floor);
       const overlay = new THREE.Mesh(geometry, proposed);
       if (kind === "room" && body.material instanceof THREE.MeshStandardMaterial) {
         floorFaces.set(roomId, {
@@ -491,11 +517,13 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     const baked = body.userData.bakedFinishPose as THREE.Matrix4 | undefined;
     if (baked) closed.multiply(baked);
     for (const [i, side] of [1, -1].entries()) {
-      if (body.userData.doorFinishRooms[i] !== ROOM) continue;
+      const roomId = body.userData.doorFinishRooms[i];
+      if (roomId !== ROOM && !wetWall(roomId)) continue;
       const direction = new THREE.Vector3(0, 0, side).transformDirection(closed);
       const center = new THREE.Vector3(0, 0, (side * depth) / 2).applyMatrix4(closed);
       const finish =
-        Math.abs(center.x - accentX) < 0.08 && direction.x < -0.8 ? "olive" : "plaster";
+        wetWall(roomId) ??
+        (Math.abs(center.x - accentX) < 0.08 && direction.x < -0.8 ? "olive" : "plaster");
       const geometry = new THREE.PlaneGeometry(width, height);
       if (side < 0) geometry.rotateY(Math.PI);
       geometry.translate(0, 0, side * (depth / 2 + FINISH_LIFT));
@@ -504,23 +532,25 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       const uv1 = [];
       for (let j = 0; j < position.count; j++) {
         const point = new THREE.Vector3().fromBufferAttribute(position, j).applyMatrix4(closed);
-        const [u, v] = plasterWallUV(point, direction);
+        const [u, v] = porcelain(finish)
+          ? porcelainUV(finish, point, direction)
+          : plasterWallUV(point, direction);
         uv.setXY(j, u, v);
         if (finish === "olive") uv1.push(point.z / wallChart.width, point.y / wallChart.height);
       }
       if (finish === "olive")
         geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(uv1, 2));
       if (baked) geometry.applyMatrix4(baked);
-      const overlay = new THREE.Mesh(geometry, material(finish));
+      const overlay = new THREE.Mesh(geometry, material(finish, body.userData.floor));
       overlay.name = `${body.parent!.name} bedroom wall finish`;
-      overlay.userData = { floor: body.userData.floor, roomId: ROOM, kind: body.userData.kind };
+      overlay.userData = { floor: body.userData.floor, roomId, kind: body.userData.kind };
       overlay.receiveShadow = true;
       overlay.raycast = () => {};
       const layer = new THREE.Group();
       layer.visible = false;
       layer.add(overlay);
       body.add(layer);
-      overlays.push({ layer, roomId: ROOM, kind: "wall" });
+      overlays.push({ layer, roomId, kind: "wall" });
     }
   }
 
@@ -534,7 +564,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     y: number,
     id: string,
     floor: number,
-    garage: boolean,
+    finish: Finish,
     parent: THREE.Object3D,
   ) {
     const geometry = new THREE.BufferGeometry();
@@ -548,7 +578,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     geometry.setAttribute(
       "uv",
       new THREE.Float32BufferAttribute(
-        points.flatMap(([x, z]) => (garage ? tileUV(x, z) : oakUV(x, z))),
+        points.flatMap(([x, z]) => floorUV(finish, x, z)),
         2,
       ),
     );
@@ -560,7 +590,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       ),
     );
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    const mesh = new THREE.Mesh(geometry, material(garage ? "garage-tile" : "oak"));
+    const mesh = new THREE.Mesh(geometry, material(finish));
     mesh.name = `Floor finish at ${id}`;
     mesh.userData = { floor, kind: "floor-finish" };
     mesh.receiveShadow = true;
@@ -582,14 +612,24 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       (owners.length === 2 && (!far || Math.abs(near.height - far.height) > 1e-6))
     ) {
       // Existing external reveals, garage step and garage gate keep their real level/coverage.
-      makeSeam(patch.points, legacyY, patch.id, patch.floor, patch.garage, slab);
+      makeSeam(
+        patch.points,
+        legacyY,
+        patch.id,
+        patch.floor,
+        patch.garage ? "garage-tile" : floorFinish(patch.thresholdOwner ?? ""),
+        slab,
+      );
       continue;
     }
     const y = near.height;
-    if (owners.length !== 2) {
+    // The entire open arch is the end of the tiled entrance hall: cross to
+    // timber at the kitchen-side jamb, not on an arbitrary strip inside it.
+    if (owners.length !== 2 || (patch.id === "F1-ARCH" && owners.includes("F1-HALL"))) {
+      const owner = patch.id === "F1-ARCH" ? "F1-HALL" : owners[0];
       singleFinishes.push({
-        mesh: makeSeam(patch.points, y, patch.id, patch.floor, false, slab),
-        owner: owners[0],
+        mesh: makeSeam(patch.points, y, patch.id, patch.floor, floorFinish(owner), slab),
+        owner,
       });
       continue;
     }
@@ -598,7 +638,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
     edited.visible = false;
     slab.add(common, edited);
     groups.push(common, edited);
-    const shared = makeSeam(patch.points, y, patch.id, patch.floor, false, common);
+    const shared = makeSeam(patch.points, y, patch.id, patch.floor, floorFinish(owners[0]), common);
     shared.userData.finishPart = "continuous";
     // A real design choice gets a straight material boundary at the centre of
     // the opening, with no lip or uncovered strip. Default oak uses one face.
@@ -610,7 +650,14 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       [a, m, n, d],
       [m, b, c, n],
     ].entries()) {
-      const strip = makeSeam(points, y, patch.id + ":" + owners[i], patch.floor, false, edited);
+      const strip = makeSeam(
+        points,
+        y,
+        patch.id + ":" + owners[i],
+        patch.floor,
+        floorFinish(owners[i]),
+        edited,
+      );
       strip.userData.finishPart = "edited";
     }
     transitions.push({ common, edited, owners });
@@ -639,9 +686,9 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       for (const { mesh, owner } of singleFinishes)
         mesh.material = floorFaces.get(owner)!.overlay.material;
       for (const { common, edited, owners } of transitions) {
-        common.visible = owners.every(
-          (id) => floorFaces.get(id)!.overlay.material === mats.get("oak"),
-        );
+        const [near, far] = owners.map((id) => floorFaces.get(id)!.overlay.material);
+        common.visible = near === far;
+        (common.children[0] as THREE.Mesh).material = near;
         edited.visible = !common.visible;
         edited.children.forEach((face, i) => {
           (face as THREE.Mesh).material = floorFaces.get(owners[i])!.overlay.material;

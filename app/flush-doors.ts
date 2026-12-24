@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import type spec from "../lib/house.json";
 
@@ -84,6 +85,92 @@ export function intersects(d: Layout, a: number, x: number, z: number, radius: n
   const n = Math.max(0, Math.abs(-dx * uz + dz * ux + (side * T) / 2) - T / 2);
   return m * m + n * n < radius * radius;
 }
+export const doorCasingOverlap = 0.045;
+const enamel = 0xf3f1ec;
+const silver = 0xd5d9dc;
+
+type Rect = [number, number, number, number];
+type Point = [number, number, number];
+
+// Model both faces as one solid leaf: the shallow bevels have real highlights
+// and occlusion, while the original 40 mm silhouette and pivot stay untouched.
+function paneledLeaf(width: number, height: number, centerZ: number) {
+  const pos: number[] = [];
+  function quad(a: Point, b: Point, c: Point, d: Point, reverse = false) {
+    for (const p of reverse ? [a, d, c, a, c, b] : [a, b, c, a, c, d]) pos.push(...p);
+  }
+  const points = ([x0, y0, x1, y1]: Rect, z: number): [Point, Point, Point, Point] => [
+    [x0, y0, z],
+    [x1, y0, z],
+    [x1, y1, z],
+    [x0, y1, z],
+  ];
+  const stile = Math.min(0.113, width * 0.16);
+  const fields: Rect[] = [
+    [stile, height * 0.09, width - stile, height * 0.35],
+    [stile, height * 0.425, width - stile, height * 0.936],
+  ];
+  for (const side of [-1, 1]) {
+    const z = centerZ + (side * T) / 2;
+    const rect = (r: Rect, d = 0) => quad(...points(r, z - side * d), side < 0);
+    let at = 0;
+    for (const [x0, y0, x1, y1] of fields) {
+      rect([0, at, width, y0]);
+      rect([0, y0, x0, y1]);
+      rect([x1, y0, width, y1]);
+      const profiles = [
+        [0, 0],
+        [0.0045, 0.0014],
+        [0.012, 0.006],
+        [0.016, 0.007],
+      ].map(([w, d]) => points([x0 + w, y0 + w, x1 - w, y1 - w], z - side * d));
+      for (let j = 0; j < profiles.length - 1; j++) {
+        const [outside, inside] = [profiles[j], profiles[j + 1]];
+        for (let k = 0; k < 4; k++) {
+          const n = (k + 1) % 4;
+          quad(outside[k], outside[n], inside[n], inside[k], side < 0);
+        }
+      }
+      quad(...profiles[profiles.length - 1], side < 0);
+      at = y1;
+    }
+    rect([0, at, width, height]);
+  }
+  // Close the four outer edges with outward winding. No extra block/collider.
+  const [a, b] = [centerZ - T / 2, centerZ + T / 2];
+  quad([0, 0, a], [width, 0, a], [width, 0, b], [0, 0, b]);
+  quad([0, height, a], [0, height, b], [width, height, b], [width, height, a]);
+  quad([0, 0, a], [0, 0, b], [0, height, b], [0, height, a]);
+  quad([width, 0, a], [width, height, a], [width, height, b], [width, 0, b]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function casingProfile(inner: number, outer: number, high: number) {
+  const bevel = 0.002;
+  const shape = new THREE.Shape(
+    [
+      [-outer + bevel, bevel],
+      [-outer + bevel, high + 0.056 - bevel],
+      [outer - bevel, high + 0.056 - bevel],
+      [outer - bevel, bevel],
+      [inner + bevel, bevel],
+      [inner + bevel, high - bevel],
+      [-inner - bevel, high - bevel],
+      [-inner - bevel, bevel],
+    ].map(([x, y]) => new THREE.Vector2(x, y)),
+  );
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: 0.009,
+    bevelEnabled: true,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 2,
+    steps: 1,
+  });
+}
 type Entry = {
   d: Layout;
   pivot: THREE.Group;
@@ -134,105 +221,99 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
       const framePose = new THREE.Matrix4().makeRotationY(-Math.atan2(d.uz, d.ux));
       framePose.setPosition(d.cx, o.sill, d.cz);
       const metal = new THREE.MeshStandardMaterial({
-        color: 0x282624,
-        roughness: 0.48,
-        metalness: 0.48,
+        color: silver,
+        roughness: 0.32,
+        metalness: 0.42,
       });
-      function box(
-        W: number,
-        H: number,
-        D: number,
-        x: number,
-        y: number,
-        z: number,
+      const paint = new THREE.MeshStandardMaterial({ color: enamel, roughness: 0.78 });
+      function attach(
+        geometry: THREE.BufferGeometry,
         mat: THREE.MeshStandardMaterial,
-        fixed = false,
+        name: string,
+        kind: "flush-door" | "flush-frame" | "door-casing",
       ) {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), mat);
-        mesh.position.set(x, y, z);
-        mesh.userData = {
-          kind: fixed ? "flush-frame" : "flush-door",
-          floor: d.floor,
-          doorId: d.id,
-        };
+        const mesh = new THREE.Mesh(geometry, mat);
+        mesh.name = name + ":" + d.id;
+        mesh.userData = { kind, floor: d.floor, doorId: d.id };
         mesh.castShadow = mesh.receiveShadow = true;
-        if (fixed) {
-          // The measured wall's vertices are already in floor coordinates.
-          // Bake infill vertices to the same Float32 grid before rasterization:
-          // separate GPU transforms at a shared edge can leave a one-pixel crack.
-          const local = mesh.matrix.compose(mesh.position, mesh.quaternion, mesh.scale);
-          const baked = framePose.clone().multiply(local);
-          mesh.geometry.applyMatrix4(baked);
-          mesh.userData.bakedFinishPose = baked;
-          mesh.position.set(0, 0, 0);
-          mesh.updateMatrix();
-        }
-        (fixed ? frame : pivot).add(mesh);
-        if (!fixed) leaves.push(mesh);
+        (kind === "flush-door" ? pivot : frame).add(mesh);
+        if (kind === "flush-door") leaves.push(mesh);
         return mesh;
       }
-      // Mesh and collision rectangle share this hinge-relative thickness.
+      function infill(W: number, H: number, x: number, y: number, plaster: boolean) {
+        const baked = framePose.clone().multiply(new THREE.Matrix4().makeTranslation(x, y, 0));
+        const geometry = new THREE.BoxGeometry(W, H, w.t).applyMatrix4(baked);
+        const mesh = attach(
+          geometry,
+          plaster
+            ? new THREE.MeshStandardMaterial({ color: 0xe4dbce, roughness: 0.86 })
+            : paint.clone(),
+          plaster ? "DoorWallInfill" : "DoorJamb",
+          "flush-frame",
+        ) as THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+        // The brick/plaster header is not part of the lacquered joinery: keep
+        // exact wall color and the existing bedroom material / editor integration.
+        if (plaster) {
+          const sides = [1, -1].map(
+            (side) =>
+              spec.rooms.find(
+                (r) =>
+                  r.floor === d.floor &&
+                  !r.isVoid &&
+                  pointInPolygon(
+                    [d.cx - side * d.uz * (w.t / 2 + 0.03), d.cz + side * d.ux * (w.t / 2 + 0.03)],
+                    r.polygon,
+                  ),
+              )?.id,
+          );
+          mesh.userData.bakedFinishPose = baked;
+          mesh.userData.doorFinishRooms = sides;
+          finishes.push({ panel: mesh, sides });
+        }
+      }
       const faceCenter = (-Math.sign(-d.uz * d.nx + d.ux * d.nz) * T) / 2;
-      const plaster = () => new THREE.MeshStandardMaterial({ color: 0xe4dbce, roughness: 0.86 });
-      const panel = box(d.width, height, T, d.width / 2, height / 2, faceCenter, plaster());
-      panel.name = "FlushPanel:" + d.id;
-      const sides = [1, -1].map(
-        (side) =>
-          spec.rooms.find(
-            (r) =>
-              r.floor === d.floor &&
-              !r.isVoid &&
-              pointInPolygon(
-                [d.cx - side * d.uz * (w.t / 2 + 0.03), d.cz + side * d.ux * (w.t / 2 + 0.03)],
-                r.polygon,
-              ),
-          )?.id,
-      );
-      const matchWall = (body: (typeof finishes)[number]["panel"]) => {
-        finishes.push({ panel: body, sides });
-        body.userData.doorFinishRooms = sides;
-      };
-      matchWall(panel);
-      // A continuous wall plane on both sides. The full-width head has no
-      // vertical internal joins above the leaf; keep only the leaf clearances.
+      attach(paneledLeaf(d.width, height, faceCenter), paint, "PaneledDoor", "flush-door");
       const jambHeight = o.height - d.header;
       if (d.jamb > 0.0005)
-        for (const side of [-1, 1]) {
-          matchWall(
-            box(
-              d.jamb,
-              jambHeight,
-              w.t,
-              (side * (o.width - d.jamb)) / 2,
-              jambHeight / 2,
-              0,
-              plaster(),
-              true,
-            ),
-          );
-        }
-      if (d.header > 0.0005)
-        matchWall(box(o.width, d.header, w.t, 0, o.height - d.header / 2, 0, plaster(), true));
+        for (const side of [-1, 1])
+          infill(d.jamb, jambHeight, (side * (o.width - d.jamb)) / 2, jambHeight / 2, false);
+      if (d.header > 0.0005) infill(o.width, d.header, 0, o.height - d.header / 2, true);
 
       for (const side of [-1, 1]) {
-        box(0.022, 0.032, 0.048, d.width - 0.07, 1.025, faceCenter + side * (T / 2 + 0.024), metal);
-        box(
-          0.112,
-          0.019,
-          0.019,
-          d.width - 0.115,
-          1.025,
-          faceCenter + side * (T / 2 + 0.049),
-          metal,
+        const casing = casingProfile(
+          Math.max(d.width / 2 + gap, o.width / 2 - 0.017),
+          o.width / 2 + doorCasingOverlap,
+          d.high - o.sill + gap,
         );
+        if (side < 0) casing.rotateY(Math.PI);
+        casing.translate(0, 0, side * (w.t / 2 + 0.001));
+        casing.applyMatrix4(framePose);
+        attach(casing, paint, "DoorCasing", "door-casing");
+
+        const x = d.width - 0.064;
+        const y = Math.min(1.025, height * 0.52);
+        const z = faceCenter + (side * T) / 2;
+        const rosette = new THREE.CylinderGeometry(0.022, 0.022, 0.006, 24);
+        rosette.rotateX(Math.PI / 2).translate(x, y, z + side * 0.003);
+        attach(rosette, metal, "DoorRosette", "flush-door");
+        const neck = new THREE.CylinderGeometry(0.009, 0.009, 0.036, 16);
+        neck.rotateX(Math.PI / 2).translate(x, y, z + side * 0.023);
+        attach(neck, metal, "DoorHandleNeck", "flush-door");
+        const lever = new RoundedBoxGeometry(0.114, 0.019, 0.016, 2, 0.007);
+        lever.translate(x - 0.046, y, z + side * 0.041);
+        attach(lever, metal, "DoorHandleLever", "flush-door");
       }
       pivot.rotation.y = -Math.atan2(d.uz, d.ux);
       floors[d.floor].add(pivot, frame);
-      const frameBounds = frame.children.map((mesh) => {
-        const geometry = (mesh as THREE.Mesh).geometry;
-        geometry.computeBoundingBox();
-        return geometry.boundingBox!.clone();
-      });
+      // The thin casing sits on top of existing walls and is cosmetic.
+      // Keep exactly the measured infill bounds for moving/walk accessibility.
+      const frameBounds = frame.children
+        .filter((mesh) => mesh.userData.kind === "flush-frame")
+        .map((mesh) => {
+          const geometry = (mesh as THREE.Mesh).geometry;
+          geometry.computeBoundingBox();
+          return geometry.boundingBox!.clone();
+        });
       entries.set(d.id, { d, pivot, frame, frameBounds, angle: 0, target: 0 });
     }
   // An imported house may omit a mapped opening. Do not invent its position.
