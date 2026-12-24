@@ -77,3 +77,43 @@ test("plan dimensions use existing faces and opening widths, not independent sur
     }
   }
 });
+
+test("every physical room including the garage and stair has its measured footprint on the sheet; an upstairs void does not", async () => {
+  const { roomInteriorPolygon } = await import("../lib/dimensions.mjs");
+  const { polygonArea } = await import("../lib/model.mjs");
+  for (const floor of ["1", "2"]) {
+    const { html } = readPlan(floor);
+    const areas = new Map(
+      [...html.matchAll(/data-room="([^"]+)" data-area-m2="([^"]+)"/g)].map(([, id, value]) => [
+        id,
+        +value,
+      ]),
+    );
+    const rooms = spec.rooms.filter((r) => r.floor === Number(floor) && !r.isVoid);
+    assert.equal(areas.size, rooms.length);
+    for (const room of rooms) {
+      const expected = polygonArea(roomInteriorPolygon(room, spec));
+      assert.ok(Math.abs(areas.get(room.id) - expected) <= 0.000501, room.id);
+    }
+    assert.equal(html.includes('data-garage-step="1"'), floor === "1");
+    assert.equal(html.includes('data-opening="F1-EXT02"'), floor === "1");
+  }
+});
+
+test("inspector includes every internal face, even when the map cannot fit a dimension label", () => {
+  for (const id of ["F1-GARAGE", "F1-BOILER", "F2-BED"]) {
+    const room = spec.rooms.find((r) => r.id === id);
+    const html = renderToStaticMarkup(
+      createElement(TechnicalPlan, { spec, floor: String(room.floor), selected: id, onFloor() {} }),
+    );
+    const rendered = [...html.matchAll(/data-face="([^"]+)"/g)].map(([, id]) => id);
+    assert.deepEqual(
+      rendered,
+      roomWallFaces(spec)
+        .filter((f) => f.roomId === id)
+        .map((f) => f.id),
+    );
+    assert.match(html, /Площадь по контуру/);
+    assert.match(html, /Габарит по осям X × Z/);
+  }
+});

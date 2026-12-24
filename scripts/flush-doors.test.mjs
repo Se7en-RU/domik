@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import model from "../lib/house.json" with { type: "json" };
 import { buildHouse } from "../lib/model.mjs";
+import { createAsBuiltBoiler } from "../app/as-built-boiler.mjs";
+import { pointInPolygon } from "../lib/dimensions.mjs";
 import { createFlushDoors, doorCasingOverlap, layout, planSwings } from "../app/flush-doors.ts";
 
 // Independent transcription from sheets 10/11: [hinge, axis, reverse, leaf width].
@@ -27,7 +29,10 @@ function setup() {
 }
 test("all ten verified leaves keep their original apertures, handing and stop position", () => {
   const { c, floors } = setup();
-  assert.deepEqual([...c.entries.keys()].sort(), Object.keys(verified).sort());
+  assert.deepEqual(
+    [...c.entries.keys()].sort(),
+    [...Object.keys(verified), model.garage.connectionOpeningId].sort(),
+  );
   for (const [id, [hinge, toward, reverse, width]] of Object.entries(verified)) {
     const w = model.walls.find((w) => w.openings?.some((o) => o.id === id)),
       o = w.openings.find((o) => o.id === id);
@@ -71,6 +76,64 @@ test("all ten verified leaves keep their original apertures, handing and stop po
   );
   assert.equal(c.entries.has("F2-HALLPASS"), false);
 });
+test("the boiler–garage leaf occupies the measured aperture and swings inside, clear of equipment", () => {
+  const { c } = setup();
+  const id = "F1-EXT02";
+  assert.equal(model.garage.connectionOpeningId, id);
+  const w = model.walls.find((w) => w.openings?.some((o) => o.id === id));
+  const o = w.openings.find((o) => o.id === id);
+  assert.deepEqual(o.connects, ["F1-BOILER", "F1-GARAGE"]);
+  const { d, pivot } = c.entries.get(id);
+  const equipment = new THREE.Box3().setFromObject(createAsBuiltBoiler(model));
+  const boiler = model.rooms.find((room) => room.id === "F1-BOILER");
+  near(d.width, 0.9);
+  near(d.nx, 0);
+  near(d.nz, -1);
+  near(d.x, w.a[0] + o.start + (o.width + d.width) / 2);
+  near(d.z, w.a[1] - w.t / 2);
+  near(d.low, 0.022);
+  assert.ok(d.high <= o.height && d.width < o.width);
+  const pane = pivot.getObjectByName("PaneledDoor:" + id);
+  assert.equal(pane.material.color.getHex(), 0xf3f1ec);
+  c.toggle(id);
+  for (let i = 0; i < 13; i++) {
+    c.advance(0.04);
+    pivot.updateWorldMatrix(true, true);
+    assert.ok(
+      !new THREE.Box3().setFromObject(pivot).intersectsBox(equipment),
+      "swing meets equipment",
+    );
+    const a = i === 12 ? Math.PI / 2 : c.entries.get(id).angle;
+    for (const distance of [0.05, 0.55, 0.85]) {
+      const px = d.x + (d.ux * Math.cos(a) + d.nx * Math.sin(a)) * distance;
+      const pz = d.z + (d.uz * Math.cos(a) + d.nz * Math.sin(a)) * distance;
+      assert.ok(pointInPolygon([px, pz], boiler.polygon), "swing must stay inside boiler");
+    }
+  }
+  near(c.entries.get(id).angle, Math.PI / 2);
+  const camera = new THREE.PerspectiveCamera();
+  const pick = (x, z, ground, tx, tz) => {
+    camera.position.set(x, ground + 1.57, z);
+    camera.lookAt(tx, ground + 1.57, tz);
+    camera.updateMatrixWorld(true);
+    return c.target(camera, 0, 0);
+  };
+  assert.equal(pick(d.x - 0.5, d.z - 0.45, 0, d.x, d.z - 0.45), id);
+  assert.equal(pick(d.cx - 0.12, d.z + 1.05, model.garage.floorOffset, d.x, d.z - 0.4), id);
+  c.toggle(id);
+  c.advance(1);
+  near(c.entries.get(id).angle, 0);
+  assert.equal(pick(d.cx, d.z - 1.0, 0, d.cx, d.z), id);
+  assert.equal(pick(d.cx, d.z + 1.15, model.garage.floorOffset, d.cx, d.z), id);
+  assert.ok(c.blocks(d.cx, d.z, 0, 0.18));
+  c.setShown(false);
+  assert.equal(pick(d.cx, d.z + 1.15, model.garage.floorOffset, d.cx, d.z), undefined);
+  assert.ok(!c.blocks(d.cx, d.z, 0, 0.18));
+  c.setShown(true);
+  assert.ok(c.blocks(d.cx, d.z, 0, 0.18));
+  assert.equal(c.entries.has("F1-ENTRY"), false);
+});
+
 test("standing player blocks sweep, halfway collisions follow leaf, and toggle reverses without snapping", () => {
   const { c, floors } = setup(),
     e = c.entries.get("F2-D05"),

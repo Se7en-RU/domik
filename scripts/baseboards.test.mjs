@@ -100,7 +100,8 @@ test("jambs, walk-throughs and floor glazing are clear; no open-plan or stair-ed
       if (o.kind === "window") checkedWindows.add(o.id);
     }
   }
-  assert.equal(checkedDoors.size, 10);
+  assert.deepEqual([...checkedDoors].sort(), Object.keys(planSwings).sort());
+  assert.ok(checkedDoors.has("F1-EXT02"));
   assert.ok(checkedWindows.size >= 5);
   assert.ok(
     !runs.some(
