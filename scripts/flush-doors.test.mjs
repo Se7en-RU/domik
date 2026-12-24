@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import model from "../lib/house.json" with { type: "json" };
 import { buildHouse } from "../lib/model.mjs";
-import { createFlushDoors, layout, planSwings } from "../app/flush-doors.ts";
+import { createFlushDoors, doorCasingOverlap, layout, planSwings } from "../app/flush-doors.ts";
 
 // Independent transcription from sheets 10/11: [hinge, axis, reverse, leaf width].
 const verified = {
@@ -25,7 +25,7 @@ function setup() {
   root.updateMatrixWorld(true);
   return { c, floors };
 }
-test("all ten verified leaves preserve openings and mount flush on the specified side", () => {
+test("all ten verified leaves keep their original apertures, handing and stop position", () => {
   const { c, floors } = setup();
   assert.deepEqual([...c.entries.keys()].sort(), Object.keys(verified).sort());
   for (const [id, [hinge, toward, reverse, width]] of Object.entries(verified)) {
@@ -47,7 +47,7 @@ test("all ten verified leaves preserve openings and mount flush on the specified
     near(normal, reverse ? 0.04 - w.t / 2 : w.t / 2);
     assert.ok(d.high - d.low <= 2 + 0.00000001 && d.high < o.sill + o.height);
     const frame = floors[w.floor].getObjectByName("FlushFrame:" + id);
-    for (const mesh of frame.children) {
+    for (const mesh of frame.children.filter((m) => m.userData.kind === "flush-frame")) {
       const extents = mesh.geometry.parameters;
       assert.ok(Math.abs(mesh.position.x) + extents.width / 2 <= o.width / 2 + 1e-8);
       assert.ok(mesh.position.y + extents.height / 2 <= o.height + 1e-8);
@@ -125,22 +125,83 @@ test("both sides can pick the panel in reach; opaque walls and distance prevent 
   assert.notEqual(c.target(camera, 0, 0), d.id);
 });
 
-test("each painted side follows the adjoining room and returns to matte plaster on reset", () => {
+test("both door faces have shallow rectangular panels with a shorter lower field and a longer upper field", () => {
+  const { c } = setup();
+  for (const { d, pivot, frame, frameBounds } of c.entries.values()) {
+    const panel = pivot.getObjectByName("PaneledDoor:" + d.id);
+    assert.ok(panel, d.id);
+    assert.equal(panel.material.color.getHex(), 0xf3f1ec);
+    assert.ok(panel.material.roughness >= 0.75);
+    panel.geometry.computeBoundingBox();
+    const bound = panel.geometry.boundingBox;
+    assert.ok(Math.abs(bound.max.x - d.width) < 1e-6);
+    assert.ok(Math.abs(bound.max.z - bound.min.z - 0.04) < 1e-6);
+    const probe = new THREE.Mesh(panel.geometry, panel.material);
+    const measured = [];
+    for (const side of [-1, 1]) {
+      const hits = [];
+      const ray = new THREE.Raycaster();
+      for (let j = 0; j < 200; j++) {
+        const y = ((j + 0.5) * (d.high - d.low)) / 200;
+        ray.set(new THREE.Vector3(d.width / 2, y, side), new THREE.Vector3(0, 0, -side));
+        const hit = ray.intersectObject(probe)[0];
+        assert.ok(hit, d.id);
+        const outer = side > 0 ? bound.max.z : bound.min.z;
+        if (Math.abs(hit.point.z - outer) > 0.003) hits.push(j);
+      }
+      const breaks = hits.filter((j, i) => i === 0 || j !== hits[i - 1] + 1);
+      assert.equal(breaks.length, 2);
+      const n = hits.indexOf(breaks[1]);
+      assert.ok(hits.length - n > 1.65 * n, "upper panel should be longer");
+      measured.push(hits);
+    }
+    assert.deepEqual(measured[0], measured[1]);
+    const handles = pivot.children.filter((m) => m.name.startsWith("DoorHandleLever:"));
+    assert.equal(handles.length, 2);
+    assert.ok(
+      handles.every((m) => m.material.color.getHex() === 0xd5d9dc && m.material.metalness > 0.38),
+    );
+    const trims = frame.children.filter((m) => m.userData.kind === "door-casing");
+    assert.equal(trims.length, 2);
+    assert.equal(
+      frameBounds.length,
+      frame.children.length - 2,
+      "casing must not reduce the walkable opening",
+    );
+    const wall = model.walls.find((w) => w.openings?.some((o) => o.id === d.id));
+    const opening = wall.openings.find((o) => o.id === d.id);
+    for (const trim of trims) {
+      assert.equal(trim.material.color.getHex(), 0xf3f1ec);
+      const p = trim.geometry.getAttribute("position");
+      const across = Array.from(
+        { length: p.count },
+        (_, i) => (p.getX(i) - d.cx) * d.ux + (p.getZ(i) - d.cz) * d.uz,
+      );
+      const overhang = opening.width / 2 + doorCasingOverlap;
+      assert.ok(Math.abs(Math.max(...across) - overhang) < 1e-6);
+      assert.ok(Math.abs(Math.min(...across) + overhang) < 1e-6);
+    }
+  }
+});
+
+test("wall edits tint only the plaster infill; white enamel and satin hardware stay unchanged", () => {
   const { c } = setup(),
     e = c.entries.get("F2-D05");
-  const panel = e.pivot.children[0];
-  c.paint({ "F2-SHOWER": { walls: "#102030" }, "F2-HALL": { walls: "#abcdef" } });
-  const normals = panel.geometry.attributes.normal,
-    colors = panel.geometry.attributes.color;
+  const infill = e.frame.getObjectByName("DoorWallInfill:" + e.d.id);
+  const paintable = { "F2-SHOWER": { walls: "#102030" }, "F2-HALL": { walls: "#abcdef" } };
+  c.paint(paintable);
+  const colors = infill.geometry.attributes.color;
   const seen = new Set();
-  for (let i = 0; i < normals.count; i++) {
-    if (Math.abs(normals.getZ(i)) > 0.5)
-      seen.add(new THREE.Color().fromBufferAttribute(colors, i).getHexString());
-  }
-  assert.deepEqual([...seen].sort(), ["102030", "abcdef"]);
+  for (let i = 0; i < colors.count; i++)
+    seen.add(new THREE.Color().fromBufferAttribute(colors, i).getHexString());
+  assert.ok(seen.has("102030") && seen.has("abcdef"));
+  const finish = [...e.pivot.children, ...e.frame.children].filter((m) => m !== infill);
+  assert.ok(finish.every(({ geometry }) => !geometry.attributes.color));
+  assert.equal(e.pivot.children[0].material.color.getHex(), 0xf3f1ec);
+  assert.equal(e.frame.getObjectByName("DoorCasing:" + e.d.id).material.color.getHex(), 0xf3f1ec);
   c.paint({});
-  assert.equal(panel.geometry.attributes.color, undefined);
-  assert.equal(panel.material.color.getHex(), 0xe4dbce);
+  assert.equal(infill.geometry.attributes.color, undefined);
+  assert.equal(infill.material.color.getHex(), 0xe4dbce);
 });
 
 test("actual walker stops at a closed upstairs leaf, crosses its open threshold, and the same measured path is blocked after closing", async () => {
