@@ -7,6 +7,7 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
+import { addGarageSteps } from "./garage-steps";
 import { createWalkthrough } from "./walkthrough";
 import {
   applyStairWallWash,
@@ -1151,6 +1152,7 @@ function Scene({
     const stairFinish = createStairFinish(spec);
     floors[1].add(stairFinish.march);
     floors[2].add(stairFinish.deck);
+    addGarageSteps(spec, floors[1]);
     const walk = createWalkthrough({
       camera,
       canvas: renderer.domElement,
@@ -2229,7 +2231,13 @@ export default function Home() {
           {view === "dimensions" ? (
             <DimensionView spec={spec} floor={floor} selected={selected} onSelect={handleSelect} />
           ) : view === "plan" ? (
-            <TechnicalPlan spec={spec} floor={floor === "2" ? "2" : "1"} onFloor={setFloor} />
+            <TechnicalPlan
+              spec={spec}
+              floor={floor === "2" ? "2" : "1"}
+              onFloor={setFloor}
+              selected={selected}
+              onSelect={handleSelect}
+            />
           ) : (
             <Scene
               spec={spec}

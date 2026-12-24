@@ -19,6 +19,9 @@ export const planSwings: Readonly<Record<string, Swing>> = {
   "F1-D02": { hinge: "start", toward: "+X", reverse: true }, // Д4 · котельная
   "F1-D03": { hinge: "start", toward: "-X", reverse: true, leafWidth: 0.6 }, // Д2 · кладовая
   "F1-D04": { hinge: "start", toward: "-X", reverse: true }, // Д1 · кабинет
+  // Owner confirms opening into the boiler room. The eastern hinge leaves
+  // the route from the hall unobstructed; handing/finish not survey evidence.
+  "F1-EXT02": { hinge: "end", toward: "-Z", leafWidth: 0.9 },
   "F2-D01": { hinge: "end", toward: "+Z", reverse: true }, // Д9 · ванная
   "F2-D02": { hinge: "end", toward: "+X" }, // Д10 · гардероб → спальня
   "F2-D03": { hinge: "end", toward: "-X", reverse: true }, // Д7 · детская
@@ -208,7 +211,9 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
   for (const w of spec.walls)
     for (const o of w.openings ?? []) {
       const swing = bindings[o.id];
-      if (!swing || !/^F[12]-D\d+$/.test(o.id) || o.kind !== "door") continue;
+      const measuredInterior =
+        /^F[12]-D\d+$/.test(o.id) || o.id === spec.garage.connectionOpeningId;
+      if (!swing || !measuredInterior || o.kind !== "door") continue;
       const fit = layout(w, o, swing);
       if (!fit) continue;
       const d = fit;
