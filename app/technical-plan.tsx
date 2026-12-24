@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { layout as doorLayout, planSwings } from "./flush-doors";
 import type house from "../lib/house.json";
 import { pointInPolygon, roomInteriorPolygon, roomWallFaces } from "../lib/dimensions.mjs";
+import { polygonArea } from "../lib/model.mjs";
+import { garageStepLayout } from "./garage-step-layout.mjs";
 import { garageWalls, stairLayout } from "../lib/layout.mjs";
 import "./technical-plan.css";
 
@@ -91,6 +93,7 @@ function drawFloor(spec: Spec, floor: Level) {
     drawn,
     swings,
     stairs,
+    garageSteps: floor === 1 ? garageStepLayout(spec) : null,
     faces,
     bounds: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] as const,
   };
@@ -136,6 +139,9 @@ const metres = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 3,
 });
+const areaText = (m: number) =>
+  m.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const shortName = (name: string) => name.replace(/ · [12] этаж$/, "");
 const dimText = (m: number) => metres.format(Math.round(m * 1000) / 1000);
 const pair = ([x, z]: Point) => `${x},${z}`;
 const offsetPoint = ([x, z]: Point, [nx, nz]: Point, d: number): Point => [x + nx * d, z + nz * d];
@@ -203,10 +209,23 @@ function Dimension({ dim, size, kind }: { dim: Dim; size: number; kind: string }
 
 function roomAnnotations(rooms: Room[], faces: Face[], font: number) {
   return rooms
-    .filter((room) => !room.isVoid && room.id !== "F1-STAIR")
+    .filter((room) => !room.isVoid)
     .map((room) => {
       const walls = faces.filter((face) => face.roomId === room.id);
-      const name = room.name.replace(/ · [12] этаж$/, "");
+      const name = shortName(room.name);
+      const areaValue = polygonArea(room.polygon);
+      const badge = areaText(areaValue) + " м²";
+      const labelBox = (at: Point, size: number, vertical: boolean) => {
+        const box = textArea(at, Math.max(name.length, badge.length), size, vertical);
+        if (vertical) {
+          box.x -= size * 0.6;
+          box.w += size * 1.2;
+        } else {
+          box.z -= size * 0.6;
+          box.h += size * 1.2;
+        }
+        return box;
+      };
       const [x0, z0] = room.label;
       const xs = room.polygon.map(([x]) => x);
       const zs = room.polygon.map(([, z]) => z);
@@ -229,7 +248,7 @@ function roomAnnotations(rooms: Room[], faces: Face[], font: number) {
               at,
               vertical,
               size: font * factor,
-              area: textArea(at, name.length, font * factor, vertical),
+              area: labelBox(at, font * factor, vertical),
             })),
           ),
         )
@@ -263,7 +282,7 @@ function roomAnnotations(rooms: Room[], faces: Face[], font: number) {
           if (found) break;
         }
       }
-      return { room, name, place, dimensions };
+      return { room, name, place, dimensions, badge, areaValue };
     });
 }
 
@@ -320,9 +339,22 @@ function openingDimensions(
   return dimensions;
 }
 
-function FloorPlan({ floor, drawing }: { floor: Level; drawing: ReturnType<typeof drawFloor> }) {
+function FloorPlan({
+  floor,
+  drawing,
+  selected,
+  onSelect,
+}: {
+  floor: Level;
+  drawing: ReturnType<typeof drawFloor>;
+  selected: string;
+  onSelect: (id: string) => void;
+}) {
   const id = useId();
   const svgRef = useRef<SVGSVGElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const showSheet = () => sheet.current?.scrollIntoView({ block: "start" });
   const [pixels, setPixels] = useState(590);
   const {
     rooms,
@@ -336,17 +368,74 @@ function FloorPlan({ floor, drawing }: { floor: Level; drawing: ReturnType<typeo
     const svg = svgRef.current;
     if (!svg || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width > 0) setPixels(Math.round(entry.contentRect.width));
+      const { width: w, height: h } = entry.contentRect;
+      const { width: vw, height: vh } = svg.viewBox.baseVal;
+      // The SVG may be letterboxed. Size lettering to the drawn sheet, not its outer container.
+      if (w > 0 && h > 0 && vh > 0) setPixels(Math.max(1, Math.round(Math.min(w, (h * vw) / vh))));
     });
     observer.observe(svg);
     return () => observer.disconnect();
   }, []);
+  const [pickedFace, setPickedFace] = useState("");
+  const active = rooms.find((r) => !r.isVoid && r.id === selected);
+  const activeFaces = active ? faces.filter((f) => f.roomId === active.id) : [];
+  const selectedFace = activeFaces.find((f) => f.id === pickedFace);
+  const pickRoom = (roomId: string) => {
+    setPickedFace("");
+    onSelect(roomId);
+  };
+  const pickFace = (f: Face) => {
+    onSelect(f.roomId);
+    setPickedFace(f.id);
+  };
+  const [camera, setCamera] = useState({ zoom: 1, cx: 0, cz: 0 });
+  const dragging = useRef<{
+    sx: number;
+    sy: number;
+    cx: number;
+    cz: number;
+    units: number;
+    moved: boolean;
+  } | null>(null);
+  const dragged = useRef(false);
   const width = right - left + 2.78;
   const height = bottom - top + 3.05;
   const x = left - 1.45;
   const y = top - 1.59;
+  const bound = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const boxAt = (zoom: number, cx: number, cz: number) => {
+    const w = width / zoom,
+      h = height / zoom;
+    return {
+      zoom,
+      cx: bound(cx, x + w / 2, x + width - w / 2),
+      cz: bound(cz, y + h / 2, y + height - h / 2),
+    };
+  };
+  const zoom = camera.zoom,
+    vw = width / zoom,
+    vh = height / zoom;
+  const { cx, cz } = boxAt(zoom, camera.cx, camera.cz);
+  const changeZoom = (value: number) => setCamera(boxAt(bound(value, 1, 6), cx, cz));
+  const fitRoom = () => {
+    if (!active) return;
+    const xs = active.polygon.map((p) => p[0]),
+      zs = active.polygon.map((p) => p[1]);
+    const l = Math.min(...xs),
+      r = Math.max(...xs),
+      t = Math.min(...zs),
+      b = Math.max(...zs);
+    const scale = bound(Math.min(width / (r - l + 1.6), height / (b - t + 1.6)), 1, 6);
+    setCamera(boxAt(scale, (l + r) / 2, (t + b) / 2));
+    if (
+      sheet.current &&
+      inspector.current &&
+      inspector.current.offsetTop > sheet.current.offsetTop + 50
+    )
+      showSheet();
+  };
   const scaleY = bottom + 1.12;
-  const font = Math.max(0.275, Math.min(0.53, (11.4 * width) / pixels));
+  const font = Math.max(0.19, Math.min(0.54, (12.0 * vw) / pixels));
   const groups = useMemo(() => roomAnnotations(rooms, faces, font), [rooms, faces, font]);
   const openings = useMemo(
     () => openingDimensions(faces, drawn, rooms, font),
@@ -371,118 +460,411 @@ function FloorPlan({ floor, drawing }: { floor: Level; drawing: ReturnType<typeo
     },
   ];
   return (
-    <article className="technical-plan-sheet" data-floor={floor}>
-      <svg
-        ref={svgRef}
-        role="group"
-        aria-labelledby={id}
-        className="technical-plan-svg"
-        width={width * 100}
-        height={height * 100}
-        viewBox={`${x} ${y} ${width} ${height}`}
-      >
-        <title id={id}>{`План: ${floor}-й этаж. Все размеры в метрах`}</title>
-        <g aria-hidden="true">
-          {rooms
-            .filter((room) => !room.isVoid)
-            .map((room) => (
-              <polygon key={room.id} points={pointList(room.polygon)} className="technical-room" />
-            ))}
-          <StairDrawing stairs={stairs} floor={floor} />
-          <g className="technical-wall">
-            {drawn.flatMap(({ wall, solids }) =>
-              solids.map((points, index) => (
-                <polygon key={`${wall.id}:${index}`} points={pointList(points)} />
-              )),
-            )}
-          </g>
-          {drawn.flatMap(({ at, wall, openings }) =>
-            openings.map((opening) => {
-              const { id: openingId, from, to, kind } = opening;
-              if (kind === "window") {
-                const half = Math.min(0.038, wall.t / 3);
-                return (
+    <div className="technical-workbench">
+      <section ref={sheet} className="technical-drawing" aria-label="Чертёж этажа">
+        <div className="technical-map-tools">
+          <span>
+            Чертёж <b>{floor.toString().padStart(2, "0")}</b>
+          </span>
+          <button
+            type="button"
+            className="technical-jump"
+            onClick={() => inspector.current?.scrollIntoView({ block: "start" })}
+          >
+            К обмерам ↓
+          </button>
+          <div role="group" aria-label="Масштаб плана">
+            <button
+              type="button"
+              aria-label="Уменьшить план"
+              disabled={zoom <= 1}
+              onClick={() => changeZoom(zoom / 1.45)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              title="Показать весь этаж"
+              aria-label="Показать весь этаж"
+              onClick={() => changeZoom(1)}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              aria-label="Увеличить план"
+              disabled={zoom >= 6}
+              onClick={() => changeZoom(zoom * 1.45)}
+            >
+              +
+            </button>
+          </div>
+        </div>
+        <article className="technical-plan-sheet" data-floor={floor}>
+          <svg
+            ref={svgRef}
+            role="group"
+            aria-labelledby={id}
+            className="technical-plan-svg"
+            width={width * 100}
+            height={height * 100}
+            style={{
+              touchAction: zoom > 1 ? "none" : "pan-y",
+              cursor: zoom > 1 ? "grab" : undefined,
+            }}
+            tabIndex={0}
+            viewBox={`${cx - vw / 2} ${cz - vh / 2} ${vw} ${vh}`}
+            onPointerDown={(e) => {
+              dragged.current = false;
+              const ctm = e.currentTarget.getScreenCTM();
+              if (zoom <= 1 || !ctm || e.button !== 0) return;
+              dragging.current = {
+                sx: e.clientX,
+                sy: e.clientY,
+                cx,
+                cz,
+                units: 1 / ctm.a,
+                moved: false,
+              };
+            }}
+            onPointerMove={(e) => {
+              const d = dragging.current;
+              if (!d || !e.buttons) return;
+              const dx = e.clientX - d.sx,
+                dy = e.clientY - d.sy;
+              if (!d.moved && Math.hypot(dx, dy) < 5) return;
+              d.moved = true;
+              dragged.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setCamera(boxAt(zoom, d.cx - dx * d.units, d.cz - dy * d.units));
+            }}
+            onPointerUp={() => {
+              dragging.current = null;
+            }}
+            onPointerCancel={() => {
+              dragging.current = null;
+            }}
+            onClickCapture={(e) => {
+              if (dragged.current) {
+                e.stopPropagation();
+                dragged.current = false;
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "+" || e.key === "=") changeZoom(zoom * 1.45);
+              else if (e.key === "-") changeZoom(zoom / 1.45);
+              else if (e.key === "Home") changeZoom(1);
+              else if (
+                zoom > 1 &&
+                ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(e.key)
+              )
+                setCamera(
+                  boxAt(
+                    zoom,
+                    cx + ({ ArrowRight: 1, ArrowLeft: -1 }[e.key] || 0) * vw * 0.15,
+                    cz + ({ ArrowDown: 1, ArrowUp: -1 }[e.key] || 0) * vh * 0.15,
+                  ),
+                );
+              else return;
+              e.preventDefault();
+            }}
+          >
+            <title id={id}>{`План: ${floor}-й этаж. Все размеры в метрах`}</title>
+            <g aria-hidden="true">
+              {rooms
+                .filter((room) => !room.isVoid)
+                .map((room) => (
                   <polygon
-                    key={openingId}
-                    points={pointList([
-                      at(from, -half),
-                      at(to, -half),
-                      at(to, half),
-                      at(from, half),
-                    ])}
-                    className="technical-window"
+                    key={room.id}
+                    points={pointList(room.polygon)}
+                    onClick={() => pickRoom(room.id)}
+                    data-room-target={room.id}
+                    className={`technical-room ${active?.id === room.id ? "is-picked" : ""}`}
                   />
-                );
-              }
-              if (kind === "passage") return null;
-              const door = swings.get(openingId);
-              if (door) {
-                const { x, z, ux, uz, nx, nz, width: r } = door;
-                const endX = x + nx * r,
-                  endZ = z + nz * r;
-                const sweep = ux * nz - uz * nx > 0 ? 1 : 0;
-                return (
-                  <g key={openingId} className="technical-swing" data-opening={openingId}>
-                    <path d={`M${x} ${z} L${endX} ${endZ}`} />
-                    <path
-                      className="technical-swing-arc"
-                      d={`M${x + ux * r} ${z + uz * r} A${r} ${r} 0 0 ${sweep} ${endX} ${endZ}`}
+                ))}
+              <StairDrawing stairs={stairs} floor={floor} />
+              {drawing.garageSteps?.steps.map(
+                (s: { polygon: number[][]; elevation: number }, i: number) => (
+                  <polygon
+                    key={i}
+                    data-garage-step={i + 1}
+                    className="technical-garage-step"
+                    points={pointList(s.polygon)}
+                  >
+                    <title>{`Ступень, отметка ${dimText(s.elevation)} м`}</title>
+                  </polygon>
+                ),
+              )}
+              <g className="technical-wall">
+                {drawn.flatMap(({ wall, solids }) =>
+                  solids.map((points, index) => (
+                    <polygon key={`${wall.id}:${index}`} points={pointList(points)} />
+                  )),
+                )}
+              </g>
+              {drawn.flatMap(({ at, wall, openings }) =>
+                openings.map((opening) => {
+                  const { id: openingId, from, to, kind } = opening;
+                  if (kind === "window") {
+                    const half = Math.min(0.038, wall.t / 3);
+                    return (
+                      <polygon
+                        key={openingId}
+                        points={pointList([
+                          at(from, -half),
+                          at(to, -half),
+                          at(to, half),
+                          at(from, half),
+                        ])}
+                        className="technical-window"
+                      />
+                    );
+                  }
+                  if (kind === "passage") return null;
+                  const door = swings.get(openingId);
+                  if (door) {
+                    const { x, z, ux, uz, nx, nz, width: r } = door;
+                    const endX = x + nx * r,
+                      endZ = z + nz * r;
+                    const sweep = ux * nz - uz * nx > 0 ? 1 : 0;
+                    return (
+                      <g key={openingId} className="technical-swing" data-opening={openingId}>
+                        <path d={`M${x} ${z} L${endX} ${endZ}`} />
+                        <path
+                          className="technical-swing-arc"
+                          d={`M${x + ux * r} ${z + uz * r} A${r} ${r} 0 0 ${sweep} ${endX} ${endZ}`}
+                        />
+                      </g>
+                    );
+                  }
+                  const [x1, y1] = at(from);
+                  const [x2, y2] = at(to);
+                  return (
+                    <line
+                      key={openingId}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      className={kind === "garage-door" ? "technical-gate" : "technical-door"}
                     />
-                  </g>
-                );
-              }
-              const [x1, y1] = at(from);
-              const [x2, y2] = at(to);
-              return (
-                <line
-                  key={openingId}
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  className={kind === "garage-door" ? "technical-gate" : "technical-door"}
-                />
-              );
-            }),
-          )}
-          <g className="technical-scale" transform={`translate(${left},${scaleY})`}>
-            <path d="M0,-.064 V.064 M0,0 H1 M1,-.064 V.064" />
-            <text x="1.11" y="0" fontSize={font * 0.78}>
-              1 м
-            </text>
-          </g>
-        </g>
-        <g role="group" aria-label="Габариты этажа">
-          {outer.map((dim) => (
-            <Dimension key={dim.id} dim={dim} size={font * 1.04} kind="overall" />
-          ))}
-        </g>
-        <g role="group" aria-label="Ширина основных проёмов">
-          {openings.map((dim) => (
-            <Dimension key={dim.id} dim={dim} size={font * 0.88} kind="opening" />
-          ))}
-        </g>
-        {groups.map(({ room, name, place, dimensions }) => {
-          const [labelX, labelZ] = place.at;
-          return (
-            <g key={room.id} aria-label={name} data-room={room.id}>
-              {dimensions.map((dim) => (
-                <Dimension key={dim.id} dim={dim} size={font * 0.89} kind="room" />
-              ))}
-              <text
-                x={labelX}
-                y={labelZ}
-                fontSize={place.size}
-                transform={place.vertical ? `rotate(-90 ${labelX} ${labelZ})` : undefined}
-                className="technical-room-label"
-              >
-                {name}
-              </text>
+                  );
+                }),
+              )}
+              <g className="technical-scale" transform={`translate(${left},${scaleY})`}>
+                <path d="M0,-.064 V.064 M0,0 H1 M1,-.064 V.064" />
+                <text x="1.11" y="0" fontSize={font * 0.78}>
+                  1 м
+                </text>
+              </g>
             </g>
-          );
-        })}
-      </svg>
-    </article>
+            <g aria-hidden="true" className="technical-wall-picks">
+              {faces.map((f) => (
+                <line
+                  key={f.id}
+                  data-face-target={f.id}
+                  x1={f.a[0]}
+                  y1={f.a[1]}
+                  x2={f.b[0]}
+                  y2={f.b[1]}
+                  onClick={() => pickFace(f)}
+                />
+              ))}
+            </g>
+            {selectedFace && (
+              <line
+                className="technical-picked-face"
+                data-active-face={selectedFace.id}
+                x1={selectedFace.a[0]}
+                y1={selectedFace.a[1]}
+                x2={selectedFace.b[0]}
+                y2={selectedFace.b[1]}
+              />
+            )}
+            <g role="group" aria-label="Габариты этажа">
+              {outer.map((dim) => (
+                <Dimension key={dim.id} dim={dim} size={font * 1.04} kind="overall" />
+              ))}
+            </g>
+            <g role="group" aria-label="Ширина основных проёмов">
+              {openings.map((dim) => (
+                <Dimension key={dim.id} dim={dim} size={font * 0.88} kind="opening" />
+              ))}
+            </g>
+            {groups.map(({ room, name, place, dimensions, badge, areaValue }) => {
+              const [labelX, labelZ] = place.at;
+              return (
+                <g
+                  key={room.id}
+                  aria-label={name}
+                  data-room={room.id}
+                  data-area-m2={areaValue.toFixed(3)}
+                >
+                  {(pixels > 460 || zoom > 1.3 || room.id === active?.id ? dimensions : []).map(
+                    (dim) => (
+                      <Dimension key={dim.id} dim={dim} size={font * 0.89} kind="room" />
+                    ),
+                  )}
+                  <text
+                    x={labelX}
+                    y={labelZ}
+                    fontSize={place.size}
+                    transform={place.vertical ? `rotate(-90 ${labelX} ${labelZ})` : undefined}
+                    onClick={() => pickRoom(room.id)}
+                    className="technical-room-label"
+                  >
+                    <tspan x={labelX} dy={-place.size * 0.49}>
+                      {name}
+                    </tspan>
+                    <tspan x={labelX} dy={place.size * 1.18} className="technical-area-label">
+                      {badge}
+                    </tspan>
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </article>
+      </section>
+      <aside ref={inspector} className="technical-inspector" aria-label="Обмеры помещений">
+        <div className="technical-inspector-heading">
+          <div className="technical-kicker">Экспликация · {floor} этаж</div>
+          <button type="button" className="technical-jump" onClick={showSheet}>
+            К чертежу ↑
+          </button>
+        </div>
+        <label htmlFor={id + "-room"}>Помещение</label>
+        <select
+          id={id + "-room"}
+          value={active?.id ?? ""}
+          onChange={(e) => pickRoom(e.target.value)}
+        >
+          <option value="">Выберите на плане или из списка</option>
+          {rooms
+            .filter((r) => !r.isVoid)
+            .map((r) => (
+              <option key={r.id} value={r.id}>
+                {shortName(r.name)} · {areaText(polygonArea(r.polygon))} м²
+              </option>
+            ))}
+        </select>
+        {active ? (
+          <>
+            <div className="technical-metrics">
+              <div>
+                <small>Площадь по контуру</small>
+                <strong>{areaText(polygonArea(active.polygon))} м²</strong>
+              </div>
+              <div>
+                <small>Габарит по осям X × Z</small>
+                <b>
+                  {dimText(
+                    Math.max(...active.polygon.map((p) => p[0])) -
+                      Math.min(...active.polygon.map((p) => p[0])),
+                  )}{" "}
+                  ×{" "}
+                  {dimText(
+                    Math.max(...active.polygon.map((p) => p[1])) -
+                      Math.min(...active.polygon.map((p) => p[1])),
+                  )}{" "}
+                  м
+                </b>
+              </div>
+            </div>
+            <button type="button" className="technical-fit-room" onClick={fitRoom}>
+              Приблизить помещение
+            </button>
+            <h3>Внутренние грани стен</h3>
+            <div className="technical-face-list">
+              {activeFaces.map((f) => (
+                <button
+                  type="button"
+                  key={f.id}
+                  data-face={f.id}
+                  aria-current={selectedFace?.id === f.id ? "true" : undefined}
+                  onClick={() => pickFace(f)}
+                >
+                  <span>Стена {f.number}</span>
+                  <b>{dimText(f.length)} м</b>
+                </button>
+              ))}
+            </div>
+            {!selectedFace && <p>Выберите стену, чтобы увидеть её толщину и размеры проёмов.</p>}
+            {selectedFace && (
+              <section className="technical-face-detail" aria-live="polite">
+                <h3>Стена {selectedFace.number}</h3>
+                <dl>
+                  <dt>Длина внутри</dt>
+                  <dd>{dimText(selectedFace.length)} м</dd>
+                  <dt>Толщина</dt>
+                  <dd>
+                    {selectedFace.thicknesses.length
+                      ? selectedFace.thicknesses.map((t) => Math.round(t * 1000)).join(" / ") +
+                        " мм"
+                      : "Не указана"}
+                  </dd>
+                </dl>
+                <h4>Проёмы · ширина × высота</h4>
+                {!selectedFace.openings.length ? (
+                  <p>На этой грани проёмов нет.</p>
+                ) : (
+                  <ul>
+                    {selectedFace.openings.map((o) => (
+                      <li key={o.id}>
+                        <b>
+                          {{
+                            window: "Окно",
+                            door: "Дверь",
+                            "garage-door": "Ворота",
+                            passage: "Проход",
+                          }[o.kind ?? ""] ?? "Проём"}
+                        </b>{" "}
+                        {dimText(o.width)} × {dimText(o.height)} м
+                        {Number.isFinite(o.sill) && o.sill > 0.001 && (
+                          <small>Низ от пола: {dimText(o.sill)} м</small>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              Нажмите на комнату или стену. Площадь подписана на чертеже; короткие участки и проёмы
+              приведены в карточке стены.
+            </p>
+            <dl className="technical-schedule">
+              {rooms
+                .filter((r) => !r.isVoid)
+                .map((r) => (
+                  <div key={r.id}>
+                    <dt>
+                      <button type="button" onClick={() => pickRoom(r.id)}>
+                        {shortName(r.name)}
+                      </button>
+                    </dt>
+                    <dd>{areaText(polygonArea(r.polygon))} м²</dd>
+                  </div>
+                ))}
+            </dl>
+          </>
+        )}
+        {(active?.id === "F1-GARAGE" || active?.id === "F1-BOILER") && drawing.garageSteps && (
+          <p className="technical-step-note">
+            Выход в гараж: {drawing.garageSteps.risers} подъёма по{" "}
+            {Math.round(drawing.garageSteps.rise * 1000)} мм. Отметка пола гаража{" "}
+            {dimText(drawing.garageSteps.bottom)} м относительно первого этажа (принята в модели).
+          </p>
+        )}
+        <p className="technical-note">
+          По внутреннему контуру модели, без вычета мебели. Габарит не заменяет длины отдельных
+          стен. Проезд, дверь и окно входят в длину грани.
+        </p>
+      </aside>
+    </div>
   );
 }
 
@@ -490,11 +872,16 @@ export function TechnicalPlan({
   spec,
   floor,
   onFloor,
+  selected,
+  onSelect,
 }: {
   spec: Spec;
   floor: Floor;
   onFloor: (floor: Floor) => void;
+  selected?: string | null;
+  onSelect?: (roomId: string) => void;
 }) {
+  const [localRoom, setLocalRoom] = useState("");
   const level = floor === "2" ? 2 : 1;
   const drawing = useMemo(() => drawFloor(spec, level), [spec, level]);
   return (
@@ -503,7 +890,7 @@ export function TechnicalPlan({
         <header className="technical-plan-heading">
           <div>
             <h2>План дома</h2>
-            <p>Размеры в метрах</p>
+            <p>Длины — м · площади — м² · толщина стен — мм</p>
           </div>
           <div className="technical-floor-select" role="group" aria-label="Этаж плана">
             {(["1", "2"] as const).map((option) => (
@@ -532,7 +919,13 @@ export function TechnicalPlan({
             Дверь / ворота
           </li>
         </ul>
-        <FloorPlan floor={level} drawing={drawing} />
+        <FloorPlan
+          key={level}
+          floor={level}
+          drawing={drawing}
+          selected={selected ?? localRoom}
+          onSelect={onSelect ?? setLocalRoom}
+        />
       </div>
     </section>
   );
