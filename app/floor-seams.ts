@@ -7,6 +7,7 @@ export type FloorPatch = {
   id: string;
   floor: number;
   garage: boolean;
+  thresholdOwner?: string;
   points: [number, number][];
   // Floor-local sides that own a flush interior strip; absent for exterior and garage transitions.
   owners?: [string] | [string, string];
@@ -104,6 +105,7 @@ export function floorSeams(spec: Spec): FloorPatch[] {
         id: opening.id,
         floor: w.floor,
         garage,
+        thresholdOwner: insideLow ? a!.id : insideHigh ? b!.id : undefined,
         points: [point(start, lo), point(start, hi), point(end, hi), point(end, lo)],
         owners,
       });

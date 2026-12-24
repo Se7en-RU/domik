@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { tiledFloor } from "./porcelain";
 
 export type ArchitecturalFinish = "oak" | "tile" | "concrete" | "plaster" | "cloth" | "joinery";
 const roughness: Record<ArchitecturalFinish, number> = {
@@ -17,10 +18,8 @@ export function houseFinish(
   objectId = "",
 ): ArchitecturalFinish | undefined {
   const garage = /GARAGE/i.test(`${roomId} ${objectId}`);
-  const utility = /BOILER/i.test(roomId);
-  const wet = /BATH|SHOWER|KITCHEN/i.test(roomId);
   if (kind === "room" || kind === "floor")
-    return garage || utility ? "concrete" : wet ? "tile" : "oak";
+    return garage ? "concrete" : tiledFloor(roomId) ? "tile" : "oak";
   if (kind === "slab" || kind === "stairs") return "concrete";
   if (kind === "wall" || kind === "ceiling" || kind === "stair-wall")
     return garage ? "concrete" : "plaster";

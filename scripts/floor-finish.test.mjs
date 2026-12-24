@@ -12,6 +12,7 @@ const { outputFiles } = buildSync({
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
       export { floorSeams } from "./app/floor-seams";
+      export { roomWallFaces, pointInPolygon } from "./lib/dimensions.mjs";
       export { createFlushDoors } from "./app/flush-doors";
       export { buildHouse } from "./lib/model.mjs";
       export { default as spec } from "./lib/house.json";
@@ -54,7 +55,7 @@ function apply(rooms = {}) {
   root.updateMatrixWorld(true);
 }
 
-test("all eleven interior openings have a single flush visible surface and continuous world oak UVs", () => {
+test("every interior opening has one flush finish, with tile stopping at the kitchen face", () => {
   apply();
   assert.deepEqual(openings.map(({ id }) => id).sort(), [
     "F1-ARCH",
@@ -69,7 +70,7 @@ test("all eleven interior openings have a single flush visible surface and conti
     "F2-D05",
     "F2-D06",
   ]);
-  let oak;
+  const tileRooms = ["F1-HALL", "F1-BOILER", "F1-BATH", "F2-BATH", "F2-SHOWER"];
   for (const p of openings)
     for (const u of [0.07, 0.41, 0.68, 0.91])
       for (const t of [-0.08, 0.03, 0.32, 0.68, 0.97, 1.08]) {
@@ -78,11 +79,22 @@ test("all eleven interior openings have a single flush visible surface and conti
         assert.equal(hits.length, 1, `${p.id} at ${x},${z}`);
         const [hit] = hits;
         assert.ok(Math.abs(hit.point.y - ((p.floor === 2 ? upper : 0) + 0.0134)) < eps, p.id);
-        oak ??= hit.object.material;
-        assert.equal(hit.object.material, oak);
+        const room = p.id === "F1-ARCH" && t > 0 && t < 1 ? "F1-HALL" : p.owners[Number(t > 0.5)];
+        const tile = tileRooms.includes(room);
+        assert.equal(
+          hit.object.material.name,
+          "Reference finish " + (tile ? "stone-floor" : "oak"),
+          p.id,
+        );
         assert.ok(hit.normal.y > 0.999999);
-        assert.ok(Math.abs(hit.uv.x - ((x + z) * Math.SQRT1_2) / (0.095 * 16)) < eps);
-        assert.ok(Math.abs(hit.uv.y - ((z - x) * Math.SQRT1_2) / (0.095 * 16)) < eps);
+        assert.ok(
+          Math.abs(hit.uv.x - (tile ? x / 1.2 : ((x + z) * Math.SQRT1_2) / (0.095 * 16))) < eps,
+          p.id,
+        );
+        assert.ok(
+          Math.abs(hit.uv.y - (tile ? z / 1.2 : ((z - x) * Math.SQRT1_2) / (0.095 * 16))) < eps,
+          p.id,
+        );
       }
   const living = floorRay(3.488, 2.5, 1);
   const kitchen = floorRay(3.492, 2.5, 1);
@@ -127,7 +139,7 @@ test("the upper stair void and the external or garage transitions stay open or a
   assert.ok(!patches.some(({ id }) => id === "F2-HALLPASS"));
 });
 
-test("bedroom faces keep the wall's exact material, metric UVs and paint/reset behavior", () => {
+test("plaster above the bedroom doors keeps the wall material, metric UVs and paint/reset behavior", () => {
   const { root, floors } = buildHouse(spec);
   const doors = module.exports.createFlushDoors(spec, floors);
   const interior = createInteriorScene(root, floors, spec),
@@ -147,9 +159,8 @@ test("bedroom faces keep the wall's exact material, metric UVs and paint/reset b
   assert.ok(wall?.map && wall?.normalMap);
   const paintedLayers = [];
   for (const id of ["F2-D01", "F2-D02", "F2-D04"]) {
-    const panel = doors.entries.get(id).pivot.children[0];
     const frame = root.getObjectByName("FlushFrame:" + id);
-    for (const body of [panel, ...frame.children]) {
+    for (const body of frame.children.filter((mesh) => mesh.name.startsWith("DoorWallInfill:"))) {
       assert.ok(body.userData.doorFinishRooms.includes("F2-BED"));
       const layer = body.children[0],
         skin = layer.children[0];
@@ -176,12 +187,14 @@ test("bedroom faces keep the wall's exact material, metric UVs and paint/reset b
   });
   for (const layer of paintedLayers) assert.equal(layer.visible, false);
   const panel = doors.entries.get("F2-D01").pivot.children[0];
-  const { normal, color } = panel.geometry.attributes;
+  assert.equal(panel.material.color.getHex(), 0xf3f1ec);
+  assert.equal(panel.geometry.attributes.color, undefined);
+  const infill = root.getObjectByName("DoorWallInfill:F2-D01");
+  const { color } = infill.geometry.attributes;
   const colors = new Set();
-  for (let i = 0; i < normal.count; i++)
-    if (Math.abs(normal.getZ(i)) > 0.5)
-      colors.add(new THREE.Color().fromBufferAttribute(color, i).getHexString());
-  assert.deepEqual([...colors].sort(), ["425349", "ae8f85"]);
+  for (let i = 0; i < color.count; i++)
+    colors.add(new THREE.Color().fromBufferAttribute(color, i).getHexString());
+  assert.ok(colors.has("425349") && colors.has("ae8f85"));
   paint();
   for (const layer of paintedLayers) assert.equal(layer.visible, true);
   finish.dispose();
@@ -198,6 +211,7 @@ test("jambs and upper infill meet structural faces on one plane at ten doors, on
       const d = entry.d,
         frame = root.getObjectByName("FlushFrame:" + d.id);
       const wall = floors[w.floor].children.filter((mesh) => mesh.userData.wallId === w.id);
+      const inline = frame.children.filter((mesh) => mesh.userData.kind === "flush-frame");
       const elevations = [o.height / 2, ...(d.header > 0.001 ? [o.height - d.header / 2] : [])];
       for (const side of [1, -1])
         for (const end of [1, -1])
@@ -209,7 +223,7 @@ test("jambs and upper infill meet structural faces on one plane at ten doors, on
               const y = floors[w.floor].position.y + o.sill + height;
               const direction = new THREE.Vector3(-side * d.nx, 0, -side * d.nz);
               const ray = new THREE.Raycaster(new THREE.Vector3(x, y, z), direction, 0, 1.3);
-              const hit = ray.intersectObjects([...wall, ...frame.children], false)[0];
+              const hit = ray.intersectObjects([...wall, ...inline], false)[0];
               assert.ok(hit, `${d.id}/${side}/${end}/${height}/${inset}`);
               assert.ok(Math.abs(hit.distance - (0.75 - w.t / 2)) < eps, d.id);
               assert.ok(
@@ -219,4 +233,71 @@ test("jambs and upper infill meet structural faces on one plane at ten doors, on
             }
           }
     }
+});
+
+test("wet rooms and boiler use metric grout on interior wall faces, never filling openings", () => {
+  apply();
+  const wallMeshes = [];
+  root.traverseVisible((o) => {
+    if (o.isMesh && /Reference finish (bath-wall|boiler-wall)/.test(o.material.name))
+      wallMeshes.push(o);
+  });
+  const m = new THREE.Vector3(),
+    n = new THREE.Vector3();
+  const wet = ["F1-BATH", "F2-BATH", "F2-SHOWER", "F1-BOILER"];
+  for (const id of wet) {
+    const room = spec.rooms.find((r) => r.id === id);
+    const matches = wallMeshes.filter((o) => o.userData.roomId === id);
+    assert.ok(matches.length >= 4, id);
+    const size = id === "F1-BOILER" ? [0.4, 0.4] : [0.6, 0.3];
+    for (const o of matches) {
+      const p = o.geometry.getAttribute("position"),
+        normals = o.geometry.getAttribute("normal"),
+        uv = o.geometry.getAttribute("uv");
+      // Main wall meshes are in floor coordinates, clipped to measured vertical faces.
+      if (o.userData.kind !== "wall") continue;
+      for (let j = 0; j < p.count; j++) {
+        m.fromBufferAttribute(p, j);
+        n.fromBufferAttribute(normals, j);
+        const horizontal = Math.abs(n.x) > Math.abs(n.z) ? m.z : m.x;
+        assert.ok(Math.abs(uv.getX(j) * 2 * size[0] - horizontal) < 1e-5, id);
+        assert.ok(Math.abs(uv.getY(j) * 2 * size[1] - m.y) < 1e-5, id);
+      }
+    }
+    const faces = module.exports.roomWallFaces(spec).filter((f) => f.roomId === id);
+    for (const f of faces) {
+      const vx = (f.b[0] - f.a[0]) / f.length,
+        vz = (f.b[1] - f.a[1]) / f.length;
+      const sample = (along, height) => {
+        const localBase = room.floor === 2 ? upper : 0;
+        ray.set(
+          new THREE.Vector3(
+            f.a[0] + vx * along + f.normal[0] * 0.15,
+            localBase + height,
+            f.a[1] + vz * along + f.normal[1] * 0.15,
+          ),
+          new THREE.Vector3(-f.normal[0], 0, -f.normal[1]),
+        );
+        const hits = [];
+        for (const o of matches) THREE.Mesh.prototype.raycast.call(o, ray, hits);
+        return hits.filter((h) => h.distance < 0.17);
+      };
+      for (const u of [0.15, 0.45, 0.75]) {
+        const along = u * f.length,
+          y = 0.82,
+          opening = f.openings.some(
+            (op) =>
+              op.start < along &&
+              along < op.start + op.width &&
+              op.sill < y &&
+              y < op.sill + op.height,
+          );
+        assert.equal(sample(along, y).length > 0, !opening, f.id);
+      }
+    }
+  }
+  assert.equal(
+    wallMeshes.some((o) => !wet.includes(o.userData.roomId)),
+    false,
+  );
 });

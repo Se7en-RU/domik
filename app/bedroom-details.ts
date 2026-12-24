@@ -295,19 +295,7 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     false,
   );
 
-  const plinth = new THREE.MeshStandardMaterial({ color: 0x817361, roughness: 0.86 });
-  box("плинтус у изголовья", eastFace - 0.009, 0.04, 2.08, 0.02, 0.08, 4.09, plinth);
-  box(
-    "плинтус в ТВ-зоне",
-    westFace + 0.012,
-    0.04,
-    slatMiddle,
-    0.021,
-    0.08,
-    slatEnd - slatStart,
-    plinth,
-  );
-
+  // The shared architectural skirting now covers both of these walls.
   const wallSconceZ = sconces.z;
   wallSconceZ.forEach((z, i) => {
     const mount = mesh(
