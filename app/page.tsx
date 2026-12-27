@@ -3,7 +3,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
@@ -33,7 +32,11 @@ import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
 import { createOfficeReference } from "./office-reference";
 import { createGarageReference, createGarageWallFinish } from "./garage-reference";
-import { addAsBuiltElectrical, electricalLayerVisible } from "./as-built-electrical.mjs";
+import {
+  addAsBuiltElectrical,
+  batchElectrical,
+  electricalLayerVisible,
+} from "./as-built-electrical.mjs";
 import { applyAsBuiltWindows } from "./as-built-windows.mjs";
 import { createAsBuiltBoiler } from "./as-built-boiler.mjs";
 import { TechnicalPlan } from "./technical-plan";
@@ -61,17 +64,13 @@ import {
 import {
   Box,
   Layers3,
-  ChevronDown,
   ChevronRight,
   RotateCcw,
   Maximize,
   Download,
   DoorClosed,
-  Eye,
-  EyeOff,
   Ruler,
   Info,
-  MoveUpRight,
   PanelLeftClose,
   PanelLeftOpen,
   ArrowUpRight,
@@ -88,11 +87,46 @@ import {
   Paintbrush,
   Zap,
   Sun,
+  Trees,
+  Sofa,
+  CookingPot,
+  Bath,
+  Flame,
+  Armchair,
+  Package,
+  CarFront,
+  BedDouble,
+  ShowerHead,
+  Shirt,
+  Blocks,
+  LayoutDashboard,
+  Building2,
+  MoveUpRight,
+  MapPin,
+  Mouse,
+  MousePointerClick,
 } from "lucide-react";
+const roomIcons: Record<string, typeof Box> = {
+  LIVING: Sofa,
+  KITCHEN: CookingPot,
+  HALL: DoorClosed,
+  BATH: Bath,
+  BOILER: Flame,
+  OFFICE: Armchair,
+  STORE: Package,
+  STAIR: MoveUpRight,
+  GARAGE: CarFront,
+  CHILD: Blocks,
+  DRESS: Shirt,
+  BED: BedDouble,
+  SHOWER: ShowerHead,
+  ROOM: Square,
+};
 type Floor = "all" | "1" | "2";
 type View = "orbit" | "walk" | "plan" | "front" | "dimensions";
 type BedroomShot = "bed" | "tv";
 const BEDROOM = "F2-BED";
+const floorPlans = ["./plans/floor-1.jpg", "./plans/floor-2.jpg"];
 const referenceViews = {
   "F1-KITCHEN": { label: "Кухня", from: [4.23, 2.48], toward: [8.52, 1.33, 1.93] },
   "F1-OFFICE": { label: "Кабинет", from: [2.91, 7.53], toward: [0.98, 1.44, 9.0] },
@@ -856,7 +890,7 @@ function WallElevation({
   );
 }
 
-function Scene({
+const Scene = React.memo(function Scene({
   spec,
   design,
   deepShadows,
@@ -871,6 +905,7 @@ function Scene({
   electrical,
   cut,
   labels,
+  landscape,
   windows,
   showDoors,
   selected,
@@ -893,6 +928,7 @@ function Scene({
   electrical: boolean;
   cut: boolean;
   labels: boolean;
+  landscape: boolean;
   windows: boolean;
   showDoors: boolean;
   selected: string;
@@ -902,8 +938,12 @@ function Scene({
   onError: (s: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null),
-    state = useRef<any>(null);
-  const latest = useRef({
+    state = useRef<{
+      home: () => void;
+      resetMeasurement: () => void;
+      requestFrame: () => void;
+    } | null>(null);
+  const props = {
     design,
     deepShadows,
     wideWalk,
@@ -917,34 +957,31 @@ function Scene({
     electrical,
     cut,
     labels,
-    windows,
-    showDoors,
-    selected,
-    onSelect,
-    onMeasure,
-  });
-  latest.current = {
-    design,
-    deepShadows,
-    wideWalk,
-    floor,
-    view,
-    split,
-    ceilings,
-    furniture,
-    showOriginal,
-    equipment,
-    electrical,
-    cut,
-    labels,
+    landscape,
     windows,
     showDoors,
     selected,
     onSelect,
     onMeasure,
   };
+  const latest = useRef(props);
+  React.useLayoutEffect(() => {
+    latest.current = props;
+    state.current?.requestFrame();
+  });
   useEffect(() => {
     const el = host.current!;
+    let frame = 0,
+      live = true;
+    // At most one outstanding frame, including when several inputs arrive
+    // between paints. Motion schedules its own continuation until settled.
+    function requestFrame() {
+      if (!live || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        renderFrame(false);
+      });
+    }
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -953,10 +990,11 @@ function Scene({
         preserveDrawingBuffer: true,
       });
     } catch {
+      el.classList.add("ready");
       onError(
         "Для 3D нужен WebGL. Включите аппаратное ускорение или откройте просмотрщик в другом браузере.",
       );
-      return;
+      return () => el.classList.remove("ready");
     }
     // A software rasterizer can report many CPU cores and full WebGL support.
     // Choose once, before creating any lighting resources or warming programs.
@@ -979,6 +1017,8 @@ function Scene({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);
+    renderer.domElement.tabIndex = 0;
+    renderer.domElement.setAttribute("aria-label", "3D-вид дома");
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 150);
     let shading: ReturnType<typeof createAmbientOcclusion>;
@@ -988,11 +1028,6 @@ function Scene({
       console.warn("Ambient occlusion not available", error);
       shading = null;
     }
-    const draw = () => {
-      if (shading && latest.current.view !== "plan" && latest.current.deepShadows)
-        shading.render(latest.current.view === "walk");
-      else renderer.render(scene, camera);
-    };
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.09;
@@ -1000,9 +1035,37 @@ function Scene({
     controls.minDistance = 2;
     controls.maxDistance = 110;
     controls.screenSpacePanning = true;
+    controls.addEventListener("change", requestFrame);
     const { root, floors, materials } = buildHouse(spec);
+    batchElectrical(floors, addAsBuiltElectrical(spec, floors));
     scene.add(root);
     const modelBounds = new THREE.Box3().setFromObject(root);
+    // Keep the millimetre-thick finishes in separate depth samples even
+    // when the entire house is framed on a narrow phone. Leave clearance
+    // for the exploded floor, open doors and movable furnishings.
+    const overviewBounds = new THREE.Box3();
+    const viewBounds = new THREE.Box3();
+    const draw = () => {
+      const { view, deepShadows, landscape } = latest.current;
+      const near =
+        view === "orbit"
+          ? THREE.MathUtils.clamp(overviewBounds.distanceToPoint(camera.position) * 0.1, 0.05, 3)
+          : 0.05;
+      if (camera.near !== near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
+      if (shading && deepShadows) {
+        camera.updateMatrixWorld();
+        // The studio's shadow catcher doesn't write depth. The outdoor
+        // terrain may be closer than the building, so never cull AO there.
+        const closest =
+          view === "orbit" && !landscape
+            ? -viewBounds.copy(overviewBounds).applyMatrix4(camera.matrixWorldInverse).max.z
+            : 0;
+        shading.render(view === "walk", closest);
+      } else renderer.render(scene, camera);
+    };
     const modelCenter = modelBounds.getCenter(new THREE.Vector3());
     const daylight = createDaylight(
       scene,
@@ -1013,21 +1076,29 @@ function Scene({
     const horizonFog = new THREE.Fog(0xc3d0da, 36, 82);
     const lawn = createOutdoorGround(modelBounds, { dense: fullLighting });
     scene.add(lawn);
-    const grid = new THREE.GridHelper(32, 32, 0xb7c5cf, 0xd1dbe1);
-    grid.position.set(modelCenter.x, modelBounds.min.y - 0.02, modelCenter.z);
-    (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.48;
-    scene.add(grid);
-    const labelNodes = spec.rooms.map((r) => {
-      const div = document.createElement("button");
-      div.type = "button";
-      div.className = "room-label";
-      div.innerHTML = `<span>${r.name}</span><small>${ru(polygonArea(r.polygon))} м²</small>`;
-      div.setAttribute("aria-label", `Выбрать помещение ${r.name}`);
-      div.onclick = () => latest.current.onSelect(r.id);
-      el.appendChild(div);
-      return { r, div };
-    });
+    const backdrop = new THREE.Color(0xe4e9e6);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, 200),
+      new THREE.ShadowMaterial({ color: 0x203833, opacity: 0.19, depthWrite: false }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(modelCenter.x, modelBounds.min.y - 0.03, modelCenter.z);
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const labelNodes = spec.rooms
+      .map((r) => {
+        const div = document.createElement("button");
+        div.type = "button";
+        div.className = "room-label";
+        div.textContent = r.name.replace(/ · [12] этаж$/, "");
+        const area = polygonArea(r.polygon);
+        div.title = `${r.name} · ${ru(area)} м²`;
+        div.setAttribute("aria-label", `Выбрать помещение ${r.name}`);
+        div.onclick = () => latest.current.onSelect(r.id);
+        el.appendChild(div);
+        return { r, div, area, w: 0, h: 0 };
+      })
+      .sort((a, b) => b.area - a.area);
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     const rooms: THREE.Object3D[] = [];
@@ -1109,7 +1180,6 @@ function Scene({
           }
         }
         configureHouseMaterial(o, undefined, isSoft ? "cloth" : isWood ? "joinery" : undefined);
-        o.userData.baseColor = o.material.color?.clone();
       }
     });
     finishStairSlabReveal(root, spec);
@@ -1119,9 +1189,6 @@ function Scene({
     installWallHungToilets(root, spec);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
-    const supersededElectrical = new Set(
-      addAsBuiltElectrical(spec, floors).map(({ plannedId }) => plannedId),
-    );
     floors[1].add(createAsBuiltBoiler(spec));
     const office = createOfficeReference(spec);
     const garage = createGarageReference(spec, root);
@@ -1154,6 +1221,7 @@ function Scene({
     floors[2].add(stairFinish.deck);
     addGarageSteps(spec, floors[1]);
     const walk = createWalkthrough({
+      requestFrame,
       camera,
       canvas: renderer.domElement,
       root,
@@ -1176,6 +1244,7 @@ function Scene({
       if (id) {
         doors.toggle(id);
         needsDraw = true;
+        requestFrame();
         return true;
       }
       return false;
@@ -1262,6 +1331,9 @@ function Scene({
     let lastVisibility: typeof latest.current | undefined;
     let needsAppearance = true;
     const labelPoint = new THREE.Vector3();
+    const upperSlab = root.getObjectByName("F2-SLAB");
+    const labelRay = new THREE.Raycaster();
+    const labelDirection = new THREE.Vector3();
     const lastCameraPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
     const lastCameraRotation = new THREE.Quaternion();
     let needsDraw = true;
@@ -1287,6 +1359,7 @@ function Scene({
       });
       measureGroup.clear();
       needsDraw = true;
+      requestFrame();
       latest.current.onMeasure("");
     };
     const pick = (event: PointerEvent) => {
@@ -1353,6 +1426,7 @@ function Scene({
       dot.renderOrder = 20;
       measureGroup.add(dot);
       needsDraw = true;
+      requestFrame();
       if (points.length === 2) {
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(points),
@@ -1369,7 +1443,12 @@ function Scene({
     renderer.domElement.addEventListener("pointercancel", cancelDoorTap);
     renderer.domElement.addEventListener("pointerdown", pointerDown);
     renderer.domElement.addEventListener("pointerup", pointerUp);
-    const target = new THREE.Vector3(4.4, 2.1, 4.9);
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const fromPosition = new THREE.Vector3(),
+      fromTarget = new THREE.Vector3();
+    const transitionDuration = 420;
+    let transitionStart = 0;
+    let framedRooms: typeof spec.rooms | null = null;
     let desiredPos: THREE.Vector3 | null = null,
       desiredTarget: THREE.Vector3 | null = null;
     // A manual gesture takes over from floor changes, room focus and Home.
@@ -1377,9 +1456,14 @@ function Scene({
       desiredPos = null;
       desiredTarget = null;
     };
-    controls.addEventListener("start", stopCameraTransition);
-    const boundsForRooms = (list: typeof spec.rooms) => {
-      const bounds = new THREE.Box3();
+    const takeControl = () => {
+      framedRooms = null;
+      stopCameraTransition();
+    };
+    controls.addEventListener("start", takeControl);
+    const frameRooms = (list: typeof spec.rooms) => {
+      const corners: THREE.Vector3[] = [];
+      const pad = spec.parameters.outerWallThickness;
       for (const r of list) {
         const base =
           (r.floor === 2
@@ -1387,42 +1471,51 @@ function Scene({
               spec.parameters.slabThickness +
               (latest.current.floor === "all" && latest.current.split ? 4.8 : 0)
             : 0) + roomFloorOffset(r, spec);
-        for (const [x, z] of r.polygon) {
-          bounds.expandByPoint(new THREE.Vector3(x - 0.6, base, z - 0.6));
-          bounds.expandByPoint(new THREE.Vector3(x + 0.6, base + roomHeight(r, spec), z + 0.6));
-        }
+        const top = base + roomHeight(r, spec);
+        for (const [x, z] of r.polygon)
+          for (const dx of [-pad, pad])
+            for (const dz of [-pad, pad]) {
+              corners.push(
+                new THREE.Vector3(x + dx, base, z + dz),
+                new THREE.Vector3(x + dx, top, z + dz),
+              );
+            }
       }
-      return bounds;
-    };
-    const frameBounds = (bounds: THREE.Box3) => {
+      if (!corners.length) return;
       const mode = latest.current.view;
-      camera.up.set(0, mode === "plan" ? 0 : 1, mode === "plan" ? -1 : 0);
-      const direction = new THREE.Vector3(
-        ...((mode === "plan"
-          ? [0, 1, 0.00001]
-          : mode === "front"
-            ? [0, 0.12, 1]
-            : [14, 18, 18]) as [number, number, number]),
+      const direction = (
+        mode === "front"
+          ? new THREE.Vector3(0, 0.12, 1)
+          : camera.aspect < 0.9
+            ? new THREE.Vector3(2, 38, 12)
+            : new THREE.Vector3(-16, 29, 17)
       ).normalize();
       const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
       const up = new THREE.Vector3().crossVectors(direction, right).normalize();
-      const center = bounds.getCenter(new THREE.Vector3());
+      const center = new THREE.Box3().setFromPoints(corners).getCenter(new THREE.Vector3());
       const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)),
         tanH = tanV * camera.aspect;
+      const verticalPadding = matchMedia("(max-width: 760px) and (min-height: 541px)").matches
+        ? Math.max(1.23, height / Math.max(height - 220, 200))
+        : 1.23;
       let distance = 3;
-      for (const x of [bounds.min.x, bounds.max.x])
-        for (const y of [bounds.min.y, bounds.max.y])
-          for (const z of [bounds.min.z, bounds.max.z]) {
-            const point = new THREE.Vector3(x, y, z).sub(center);
-            distance = Math.max(
-              distance,
-              (Math.abs(point.dot(right)) * 1.12) / tanH + point.dot(direction),
-              (Math.abs(point.dot(up)) * 1.12) / tanV + point.dot(direction),
-            );
-          }
+      // Fit the L-shaped footprint, including the garage, instead of
+      // reserving space for the absent corner of a rectangular box.
+      for (const point of corners) {
+        point.sub(center);
+        distance = Math.max(
+          distance,
+          (Math.abs(point.dot(right)) * 1.16) / tanH + point.dot(direction),
+          (Math.abs(point.dot(up)) * verticalPadding) / tanV + point.dot(direction),
+        );
+      }
       desiredTarget = center;
       desiredPos = center.clone().addScaledVector(direction, distance);
-      controls.enableRotate = mode !== "plan";
+      framedRooms = list;
+      fromPosition.copy(camera.position);
+      fromTarget.copy(controls.target);
+      transitionStart = performance.now();
+      requestFrame();
     };
     const placeOnFloor = (level: Floor) => {
       const room = spec.rooms.find((r) => r.id === (level === "2" ? "F2-HALL" : "F1-HALL"));
@@ -1447,7 +1540,7 @@ function Scene({
       const list = spec.rooms.filter(
         (r) => latest.current.floor === "all" || r.floor === Number(latest.current.floor),
       );
-      frameBounds(boundsForRooms(list));
+      frameRooms(list);
     };
     const focus = (id: string) => {
       const room = spec.rooms.find((r) => r.id === id);
@@ -1484,12 +1577,9 @@ function Scene({
         }
         if (!walk.place(room.label[0], room.label[1], isUpper ? 2 : 1))
           placeOnFloor(isUpper ? "2" : "1");
-      } else frameBounds(boundsForRooms([room]));
+      } else frameRooms([room]);
     };
-    camera.position.set(20, 24, 26);
-    controls.target.copy(target);
-    home();
-    state.current = { root, floors, camera, controls, home, resetMeasurement };
+    state.current = { home, resetMeasurement, requestFrame };
     const api = {
       home,
       focus,
@@ -1498,9 +1588,11 @@ function Scene({
       },
       bedroomShot: (shot: BedroomShot) => {
         queuedBedroomShot = shot;
+        requestFrame();
       },
       referenceShot: (id: ReferenceView) => {
         queuedReferenceShot = id;
+        requestFrame();
       },
       screenshot: () => {
         draw();
@@ -1514,11 +1606,20 @@ function Scene({
       },
       clearMeasure: resetMeasurement,
     };
-    let hasViewportSize = false;
+    let width = 0,
+      height = 0;
     const resize = () => {
       const w = el.clientWidth,
         h = el.clientHeight;
-      if (!w || !h) return;
+      if (!w || !h || (width === w && height === h)) return;
+      const initial = !width;
+      width = w;
+      height = h;
+      // Read sizes together. Moving labels later only changes transforms.
+      for (const label of labelNodes) {
+        label.w = label.div.offsetWidth;
+        label.h = label.div.offsetHeight;
+      }
       renderer.setSize(w, h);
       shading?.resize(w, h);
       needsDraw = true;
@@ -1526,23 +1627,23 @@ function Scene({
       if (latest.current.view === "walk")
         camera.fov = walkVerticalFov(camera.aspect, latest.current.wideWalk);
       camera.updateProjectionMatrix();
-      // Mobile browser chrome and panels can resize the viewport mid-gesture.
-      // Update the projection without resetting the user's camera position.
-      if (!hasViewportSize) {
-        hasViewportSize = true;
-        home();
+      // Refit on rotation only while the camera is still automatically framed.
+      // A manual gesture owns its position across subsequent resizes.
+      if (latest.current.view !== "walk" && (initial || framedRooms)) {
+        if (framedRooms) frameRooms(framedRooms);
+        else home();
+        if (desiredPos && desiredTarget) {
+          camera.position.copy(desiredPos);
+          controls.target.copy(desiredTarget);
+          stopCameraTransition();
+          controls.update();
+        }
       }
+      requestFrame();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
     resize();
-    let frame = 0,
-      live = true;
-    function animate() {
-      if (!live) return;
-      frame = requestAnimationFrame(animate);
-      renderFrame(false);
-    }
     function renderFrame(preload: boolean) {
       const s = latest.current;
       const isWalk = preload || s.view === "walk";
@@ -1561,6 +1662,11 @@ function Scene({
         interior.apply(s.design);
         doors.paint(s.design.rooms);
         shownDesign = s.design;
+        // Include user-added furniture, also when the second floor is
+        // currently at its normal elevation rather than exploded.
+        overviewBounds.setFromObject(root).expandByScalar(1);
+        if (!split) overviewBounds.max.y += 4.8;
+        else overviewBounds.min.y -= 4.8;
         visibleMeshes = [];
         root.traverse((o) => {
           if (o instanceof THREE.Mesh) visibleMeshes.push(o);
@@ -1586,11 +1692,15 @@ function Scene({
       if (queuedReferenceShot && isWalk) {
         focus(queuedReferenceShot);
         queuedReferenceShot = undefined;
+        // Return WASD and the arrows to the scene after using the native select.
+        renderer.domElement.focus({ preventScroll: true });
       }
       const isPlan = !preload && s.view === "plan";
-      grid.visible = isPlan;
-      lawn.visible = !isPlan;
-      scene.fog = isPlan ? null : horizonFog;
+      const studio = !isWalk && s.view === "orbit" && !s.landscape;
+      ground.visible = studio;
+      lawn.visible = !studio;
+      scene.background = studio ? backdrop : null;
+      scene.fog = studio ? null : horizonFog;
       lowerCut.constant = 1.15;
       upperCut.constant = floors[2].position.y + 1.15;
       if (isWalk) {
@@ -1606,16 +1716,26 @@ function Scene({
       } else {
         renderer.toneMappingExposure = 1.02;
         if (desiredPos && desiredTarget) {
-          camera.position.lerp(desiredPos, 0.15);
-          controls.target.lerp(desiredTarget, 0.15);
-          if (camera.position.distanceTo(desiredPos) < 0.01) {
-            desiredPos = null;
-            desiredTarget = null;
+          const progress = (performance.now() - transitionStart) / transitionDuration;
+          if (
+            camera.position.distanceTo(desiredPos) < 0.01 ||
+            reducedMotion.matches ||
+            progress >= 1
+          ) {
+            camera.position.copy(desiredPos);
+            controls.target.copy(desiredTarget);
+            stopCameraTransition();
+          } else {
+            // Ease out over a fixed duration, including on slow GPUs.
+            const blend = 1 - (1 - progress) ** 3;
+            camera.position.lerpVectors(fromPosition, desiredPos, blend);
+            controls.target.lerpVectors(fromTarget, desiredTarget, blend);
+            requestFrame();
           }
         }
         controls.update();
       }
-      daylight.setView(isPlan, isWalk);
+      daylight.setView(isPlan, isWalk, studio);
       // The display-only closures don't appear in plans, exposed 3D views,
       // elevations, colliders, measurement surfaces or the model export.
       upperEnvelope.visible = isWalk && s.ceilings;
@@ -1626,26 +1746,31 @@ function Scene({
       kitchenLights.visible = isWalk && s.showOriginal;
       office.lights.visible = isWalk;
       for (const light of garageLights) light.visible = isWalk;
-      if (needsAppearance || lastVisibility !== s) {
-        const previous = lastVisibility;
-        const changed =
-          needsAppearance ||
-          !previous ||
-          previous.furniture !== s.furniture ||
-          previous.showOriginal !== s.showOriginal ||
-          previous.equipment !== s.equipment ||
-          previous.ceilings !== s.ceilings ||
-          previous.windows !== s.windows;
-        needsAppearance = false;
-        lastVisibility = preload ? undefined : s;
-        if (!isWalk || previous?.view !== "walk" || changed) daylight.invalidateShadows();
-        if (changed && !preload && previous) windowLighting.invalidate();
+      const previous = lastVisibility;
+      if (previous?.deepShadows !== s.deepShadows || previous.landscape !== s.landscape)
         needsDraw = true;
+      lastVisibility = preload ? undefined : s;
+      const materialsChanged =
+        needsAppearance ||
+        !previous ||
+        previous.furniture !== s.furniture ||
+        previous.showOriginal !== s.showOriginal ||
+        previous.equipment !== s.equipment ||
+        previous.ceilings !== s.ceilings ||
+        previous.windows !== s.windows;
+      const shadowsChanged =
+        materialsChanged ||
+        previous?.view !== s.view ||
+        previous.electrical !== s.electrical ||
+        (!isWalk &&
+          (previous.floor !== s.floor || previous.split !== s.split || previous.cut !== s.cut));
+      if (shadowsChanged) {
+        needsDraw = true;
+        needsAppearance = false;
+        daylight.invalidateShadows();
+        if (materialsChanged && !preload && previous) windowLighting.invalidate();
         referenceSurfaces.apply(
-          (id, surface) =>
-            !s.design.rooms[id]?.[surface] &&
-            (surface !== "floor" || isWalk || id !== s.selected) &&
-            (surface !== "ceiling" || s.ceilings),
+          (id, surface) => !s.design.rooms[id]?.[surface] && (surface !== "ceiling" || s.ceilings),
         );
         const customBedroomFurniture = !!s.design.rooms[BEDROOM]?.furniture.length;
         bedroomFurniture.visible = s.furniture && s.showOriginal && !customBedroomFurniture;
@@ -1659,11 +1784,7 @@ function Scene({
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
-          const showElectrical = electricalLayerVisible(
-            k,
-            s.electrical,
-            k === "electrical" && supersededElectrical.has(o.userData.electricalId),
-          );
+          const showElectrical = electricalLayerVisible(k, s.electrical);
           const bedroom = o.userData.roomId === BEDROOM;
           const obsolete =
             (bedroom && !o.userData.styledBedroom && !o.userData.designFurniture) ||
@@ -1725,15 +1846,6 @@ function Scene({
             mat.opacity = isWalk ? 1 : 0.4;
             mat.depthWrite = isWalk;
           }
-          if (k === "room") {
-            mat.color.copy(o.userData.baseColor);
-            if (
-              !isWalk &&
-              o.userData.roomId === s.selected &&
-              !s.design.rooms[o.userData.roomId]?.floor
-            )
-              mat.color.set(0x64b9d5);
-          }
         }
       }
       if (!preload) {
@@ -1745,6 +1857,7 @@ function Scene({
         if (moving) {
           needsDraw = true;
           doorShadowPending = true;
+          requestFrame();
         }
         // Do not rebuild static irradiance or contact textures as the leaf moves.
         // Refresh direct shadows at a bounded cadence and once at the final angle.
@@ -1763,13 +1876,11 @@ function Scene({
         warmWalk();
         return;
       }
-      if (
-        !needsDraw &&
-        camera.position.equals(lastCameraPosition) &&
-        camera.quaternion.equals(lastCameraRotation)
-      )
-        return;
-      if (isWalk) {
+      const redraw =
+        needsDraw ||
+        camera.position.distanceToSquared(lastCameraPosition) > 1e-14 ||
+        1 - Math.abs(camera.quaternion.dot(lastCameraRotation)) > 1e-12;
+      if (redraw && isWalk) {
         const id = doorAt(0, 0);
         const door = id ? doors.entries.get(id) : undefined;
         doorAction.hidden = !door;
@@ -1778,21 +1889,59 @@ function Scene({
           doorAction.textContent = door.target === 0 ? "Открыть дверь" : "Закрыть дверь";
         }
       }
-      needsDraw = false;
-      lastCameraPosition.copy(camera.position);
-      lastCameraRotation.copy(camera.quaternion);
-      draw();
-      for (const { r, div } of labelNodes) {
-        const visible = !isWalk && s.labels && (s.floor === "all" || String(r.floor) === s.floor);
-        div.style.display = visible ? "block" : "none";
-        if (!visible) continue;
-        const y = floors[r.floor].position.y + roomFloorOffset(r, spec) + 0.05;
-        const v = labelPoint.set(r.label[0], y, r.label[1]).project(camera);
-        div.style.left = (v.x * 0.5 + 0.5) * el.clientWidth + "px";
-        div.style.top = (-v.y * 0.5 + 0.5) * el.clientHeight + "px";
-        div.style.visibility = v.z > 1 || v.z < 0 ? "hidden" : "visible";
-        div.classList.toggle("selected", s.selected === r.id);
+      if (redraw) {
+        needsDraw = false;
+        lastCameraPosition.copy(camera.position);
+        lastCameraRotation.copy(camera.quaternion);
+        draw();
+      } else if (previous?.labels === s.labels && previous.selected === s.selected) return;
+      if (isWalk || !s.labels) {
+        for (const { div } of labelNodes) div.style.visibility = "hidden";
+        return;
       }
+      // Prioritize the selected room, then the largest rooms. Keep each
+      // marker anchored to its own polygon and reveal more as we zoom in.
+      const placed: { x: number; y: number; w: number; h: number }[] = [];
+      const place = ({ r, div, w, h }: (typeof labelNodes)[number]) => {
+        const selected = s.selected === r.id;
+        div.classList.toggle("selected", selected);
+        const level = floors[r.floor].position.y + roomFloorOffset(r, spec) + 0.35;
+        labelPoint.set(r.label[0], level, r.label[1]);
+        // A lower room must not appear to belong to the upper floor.
+        if (s.floor === "all" && r.floor === 1 && upperSlab) {
+          labelDirection.subVectors(labelPoint, camera.position);
+          labelRay.far = labelDirection.length();
+          labelRay.set(camera.position, labelDirection.normalize());
+          if (labelRay.intersectObject(upperSlab, false).length) {
+            div.style.visibility = "hidden";
+            return;
+          }
+        }
+        const v = labelPoint.project(camera);
+        const x = Math.round((v.x * 0.5 + 0.5) * width - w / 2);
+        const y = Math.round((-v.y * 0.5 + 0.5) * height - h / 2);
+        if (
+          (s.floor !== "all" && String(r.floor) !== s.floor) ||
+          v.z > 1 ||
+          v.z < -1 ||
+          x < 0 ||
+          y < 0 ||
+          x + w > width ||
+          y + h > height ||
+          placed.some(
+            (b) => x < b.x + b.w + 5 && x + w + 5 > b.x && y < b.y + b.h + 5 && y + h + 5 > b.y,
+          )
+        ) {
+          div.style.visibility = "hidden";
+          return;
+        }
+        placed.push({ x, y, w, h });
+        div.style.transform = `translate(${x}px,${y}px)`;
+        div.style.visibility = "visible";
+      };
+      const activeLabel = labelNodes.find(({ r }) => r.id === s.selected);
+      if (activeLabel) place(activeLabel);
+      for (const label of labelNodes) if (label !== activeLabel) place(label);
     }
     // Submit every visible walk mesh once, including off-camera rooms.
     // A tiny colour pass uploads real buffers/textures, warms the PBR programs
@@ -1822,15 +1971,18 @@ function Scene({
       }
     }
     renderFrame(true);
-    animate();
+    renderFrame(false);
     onReady(api);
+    el.classList.add("ready");
     return () => {
       live = false;
+      el.classList.remove("ready");
       cancelAnimationFrame(frame);
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", pointerDown);
       renderer.domElement.removeEventListener("pointerup", pointerUp);
-      controls.removeEventListener("start", stopCameraTransition);
+      controls.removeEventListener("start", takeControl);
+      controls.removeEventListener("change", requestFrame);
       controls.dispose();
       walk.dispose();
       window.removeEventListener("keydown", doorKey);
@@ -1877,9 +2029,13 @@ function Scene({
       className={`scene-host${view === "walk" ? " scene-host-walking" : ""}`}
       ref={host}
       aria-label="Интерактивная 3D-модель дома"
-    />
+    >
+      <div className="viewer-loading" role="status">
+        Готовим 3D-модель…
+      </div>
+    </div>
   );
-}
+});
 export default function Home() {
   const [spec, setSpec] = useState(originalSpec),
     [floor, setFloor] = useState<Floor>("1"),
@@ -1891,11 +2047,12 @@ export default function Home() {
     [electrical, setElectrical] = useState(true),
     [cut, setCut] = useState(false),
     [labels, setLabels] = useState(true),
+    [landscape, setLandscape] = useState(false),
     [windows, setWindows] = useState(true),
     [showDoors, setShowDoors] = useState(true),
     [layersOpen, setLayersOpen] = useState(false),
     [selected, setSelected] = useState(""),
-    [side, setSide] = useState(true),
+    [side, setSide] = useState(() => !matchMedia("(max-width: 760px)").matches),
     [info, setInfo] = useState(false),
     [settings, setSettings] = useState(false),
     [exporting, setExporting] = useState(false),
@@ -1971,6 +2128,7 @@ export default function Home() {
   const exportGLB = async () => {
     setExporting(true);
     try {
+      const { GLTFExporter } = await import("three/examples/jsm/exporters/GLTFExporter.js");
       const { root } = buildHouse(spec);
       const result = await new GLTFExporter().parseAsync(root, {
         binary: true,
@@ -2041,9 +2199,6 @@ export default function Home() {
     return () => life.abort();
   }, [spec]);
   useEffect(() => {
-    if (window.innerWidth < 760) setSide(false);
-  }, []);
-  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "Escape") {
@@ -2054,14 +2209,19 @@ export default function Home() {
         api.current?.clearMeasure();
       }
       if (e.key === "1") {
+        setSelected("");
         setFloor("1");
         api.current?.floor("1");
       }
       if (e.key === "2") {
+        setSelected("");
         setFloor("2");
         api.current?.floor("2");
       }
-      if (e.key === "0") setFloor("all");
+      if (e.key === "0") {
+        setFloor("all");
+        setSelected("");
+      }
       if (e.key.toLowerCase() === "r") api.current?.home();
     };
     window.addEventListener("keydown", key);
@@ -2109,17 +2269,15 @@ export default function Home() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">
-            <Box size={22} />
+            <HomeIcon size={22} />
           </span>
           <div>
-            <h1>
-              Дом<span> / </span>3D-модель
-            </h1>
-            <p>Прогулка и студия интерьера</p>
+            <h1>Домик</h1>
+            <p>3D-модель дома</p>
           </div>
         </div>
         {view !== "plan" && (
-          <div className="floor-tabs" aria-label="Этаж">
+          <div className="floor-tabs" role="group" aria-label="Этаж">
             {[
               ["1", "1 этаж"],
               ["2", "2 этаж"],
@@ -2128,6 +2286,7 @@ export default function Home() {
               <button
                 key={id}
                 className={floor === id ? "active" : ""}
+                aria-pressed={floor === id}
                 onClick={() => {
                   setFloor(id as Floor);
                   api.current?.floor(id as Floor);
@@ -2159,7 +2318,12 @@ export default function Home() {
           >
             <Paintbrush size={19} />
           </button>
-          <button className="export-button" onClick={exportGLB} disabled={exporting}>
+          <button
+            className="export-button"
+            aria-label="Скачать GLB"
+            onClick={exportGLB}
+            disabled={exporting}
+          >
             <Download size={17} />
             <span>{exporting ? "Сохранение…" : "Скачать GLB"}</span>
           </button>
@@ -2170,7 +2334,7 @@ export default function Home() {
           <aside className="sidebar">
             <div className="sidebar-heading">
               <div>
-                <span className="eyebrow">ПЛАНИРОВКА</span>
+                <span className="eyebrow">ПОМЕЩЕНИЯ</span>
                 <h2>
                   {floor === "all" ? "Два этажа" : floor === "1" ? "Первый этаж" : "Второй этаж"}
                 </h2>
@@ -2179,35 +2343,38 @@ export default function Home() {
                 <PanelLeftClose size={18} />
               </button>
             </div>
-            <div className="model-badge">
-              <span />
-              <span>По сканам RoomPlan</span>
-            </div>
             <div className="rooms-list">
-              {visibleRooms.map((r) => (
-                <button
-                  key={r.id}
-                  className={"room-row " + (selected === r.id ? "selected" : "")}
-                  onClick={() => {
-                    setSelected(r.id);
-                    api.current?.focus(r.id);
-                  }}
-                >
-                  <span className="room-index">
-                    {r.floor}.
-                    {spec.rooms.filter((x) => x.floor === r.floor).findIndex((x) => x.id === r.id) +
-                      1}
-                  </span>
-                  <span>
-                    <strong>{r.name.replace(" · 1 этаж", "").replace(" · 2 этаж", "")}</strong>
-                    <small>{r.dimensions}</small>
-                  </span>
-                  <b>
-                    {ru(polygonArea(r.polygon), 1)}
-                    <small>м²</small>
-                  </b>
-                </button>
-              ))}
+              {visibleRooms.map((r) => {
+                const Icon = roomIcons[r.id.split("-")[1]] ?? Square;
+                return (
+                  <button
+                    key={r.id}
+                    className={"room-row " + (selected === r.id ? "selected" : "")}
+                    aria-pressed={selected === r.id}
+                    title={r.dimensions}
+                    onClick={() => {
+                      setSelected(r.id);
+                      api.current?.focus(r.id);
+                      if (matchMedia("(max-width: 760px)").matches) setSide(false);
+                    }}
+                  >
+                    <span className="room-icon">
+                      <Icon size={18} />
+                    </span>
+                    <span>
+                      <strong>{r.name.replace(/ · [12] этаж$/, "")}</strong>
+                      <small>
+                        {floor === "all" && `${r.floor} эт. · `}
+                        {r.dimensions.split(";")[0]}
+                      </small>
+                    </span>
+                    <b>
+                      {ru(polygonArea(r.polygon), 1)}
+                      <small> м²</small>
+                    </b>
+                  </button>
+                );
+              })}
             </div>
             {view !== "walk" && (
               <div className="sidebar-bottom">
@@ -2254,6 +2421,7 @@ export default function Home() {
               ceilings={ceilings}
               cut={cut}
               labels={labels}
+              landscape={landscape}
               windows={windows}
               showDoors={showDoors}
               selected={selected}
@@ -2273,16 +2441,25 @@ export default function Home() {
                 <PanelLeftOpen size={19} />
               </button>
             )}
-            <div className="view-switch">
-              <button className={view === "orbit" ? "active" : ""} onClick={() => setView("orbit")}>
+            <div className="view-switch" role="group" aria-label="Режим просмотра">
+              <button
+                aria-pressed={view === "orbit"}
+                className={view === "orbit" ? "active" : ""}
+                onClick={() => setView("orbit")}
+              >
                 <Box size={15} />
                 3D
               </button>
-              <button className={view === "walk" ? "active" : ""} onClick={() => setView("walk")}>
+              <button
+                aria-pressed={view === "walk"}
+                className={view === "walk" ? "active" : ""}
+                onClick={() => setView("walk")}
+              >
                 <Footprints size={15} /> Прогулка
               </button>
               <button
                 className={view === "plan" ? "active" : ""}
+                aria-pressed={view === "plan"}
                 onClick={() => {
                   setView("plan");
                   if (floor === "all") setFloor("1");
@@ -2290,13 +2467,18 @@ export default function Home() {
                   setMeasure("");
                 }}
               >
-                План
+                <LayoutDashboard size={15} /> План
               </button>
-              <button className={view === "front" ? "active" : ""} onClick={() => setView("front")}>
-                Фасад
+              <button
+                aria-pressed={view === "front"}
+                className={view === "front" ? "active" : ""}
+                onClick={() => setView("front")}
+              >
+                <Building2 size={15} /> Фасад
               </button>
               <button
                 className={view === "dimensions" ? "active" : ""}
+                aria-pressed={view === "dimensions"}
                 onClick={() => {
                   setView("dimensions");
                   setMeasure("");
@@ -2305,22 +2487,6 @@ export default function Home() {
                 <Ruler size={15} /> Размеры
               </button>
             </div>
-            {view !== "dimensions" && view !== "plan" && (
-              <button
-                type="button"
-                aria-label="Розетки и выключатели"
-                title={electrical ? "Скрыть электрику" : "Показать электрику"}
-                aria-pressed={electrical}
-                className={`electrical-toggle ${electrical ? "active" : ""}`}
-                onClick={() => setElectrical((enabled) => !enabled)}
-              >
-                <Zap size={17} />
-                <span>Электрика</span>
-              </button>
-            )}
-            {view !== "dimensions" && view !== "plan" && (
-              <span className="scale-tag">Метры · {furniture ? "с мебелью" : "без мебели"}</span>
-            )}
           </div>
           {view !== "dimensions" && view !== "plan" && !designOpen && (
             <div className="bedroom-shots" aria-label="Детальные виды комнат">
@@ -2371,6 +2537,16 @@ export default function Home() {
               >
                 <Layers3 size={19} />
                 <span>Слои</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Розетки и выключатели"
+                title={electrical ? "Скрыть электрику" : "Показать электрику"}
+                aria-pressed={electrical}
+                className={electrical ? "active" : ""}
+                onClick={() => setElectrical((enabled) => !enabled)}
+              >
+                <Zap size={18} />
               </button>
               <button title="Весь этаж в кадре · R" onClick={() => api.current?.home()}>
                 <Maximize size={19} />
@@ -2433,6 +2609,8 @@ export default function Home() {
                 <div className="visibility-group">
                   {toggle(cut, setCut, <Scissors size={17} />, "Стены до 1,15 м")}
                   {toggle(labels, setLabels, <MousePointer2 size={17} />, "Названия комнат")}
+                  {view === "orbit" &&
+                    toggle(landscape, setLandscape, <Trees size={17} />, "Пейзаж вокруг дома")}
                   {floor === "all" &&
                     toggle(split, setSplit, <Layers3 size={17} />, "Разнести этажи")}
                 </div>
@@ -2453,7 +2631,7 @@ export default function Home() {
             view !== "walk" &&
             !designOpen &&
             currentRoom && (
-              <div className="selection-card">
+              <div className="selection-card" key={currentRoom.id}>
                 <button
                   className="close-selection"
                   title="Снять выбор"
@@ -2461,24 +2639,34 @@ export default function Home() {
                 >
                   <X size={16} />
                 </button>
-                <span className="eyebrow">
-                  {currentRoom.floor} ЭТАЖ · {currentRoom.id}
-                </span>
+                <span className="eyebrow">{currentRoom.floor} ЭТАЖ</span>
                 <h3>{currentRoom.name}</h3>
                 <div className="room-stats">
                   <span>
                     <b>{ru(polygonArea(currentRoom.polygon))}</b> м²<small>в модели</small>
                   </span>
                   <span>
-                    <b>{ru(roomHeight(currentRoom, spec))}</b> м
+                    <b>{ru(roomHeight(currentRoom, spec), 3)}</b> м
                     <small>{currentRoom.floor === 1 ? "до потолка" : "в высокой части"}</small>
                   </span>
                 </div>
-                <p>{currentRoom.dimensions}</p>
-                <small className="source-ref">
-                  {currentRoom.sourceLabel ??
-                    `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
-                </small>
+                <details>
+                  <summary>Размеры и источник</summary>
+                  <p>{currentRoom.dimensions}</p>
+                  <small className="source-ref">
+                    {currentRoom.sourceLabel ??
+                      `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
+                  </small>
+                </details>
+                <button
+                  className="enter-room"
+                  onClick={() => {
+                    setSide(false);
+                    setView("walk");
+                  }}
+                >
+                  <Footprints size={16} /> Перейти в прогулку
+                </button>
               </div>
             )}
           {view === "walk" && (
@@ -2522,7 +2710,7 @@ export default function Home() {
           {view !== "dimensions" && view !== "plan" && view !== "walk" && (
             <div className="viewport-bottom">
               <span>
-                <i />{" "}
+                <MapPin size={14} />
                 {floor === "all"
                   ? split
                     ? "Этажи разнесены для просмотра"
@@ -2532,7 +2720,8 @@ export default function Home() {
                     : `Отметка пола +${ru(spec.parameters.groundHeight + spec.parameters.slabThickness, 3)}`}
               </span>
               <span className="mouse-hint">
-                Вращение — мышь · масштаб — прокрутка · сдвиг — правая кнопка
+                <Mouse size={14} /> Вращение · прокрутка для масштаба
+                <MousePointerClick size={14} /> Правая кнопка для сдвига
               </span>
             </div>
           )}
@@ -2591,7 +2780,7 @@ export default function Home() {
                 </p>
                 {(
                   [
-                    ["groundHeight", "Высота первого этажа", 3.1, 3.6],
+                    ["groundHeight", "Высота первого этажа", 3, 3.6],
                     ["upperHeight", "Высокая часть второго этажа", 2.75, 3.45],
                     ["slabThickness", "Толщина перекрытия", 0.12, 0.4],
                     ["leftKneeHeight", "Низкая точка слева", 1.5, 2.6],
@@ -2605,7 +2794,7 @@ export default function Home() {
                       type="number"
                       min={min}
                       max={max}
-                      step={0.01}
+                      step={0.001}
                       value={spec.parameters[key]}
                       onChange={(e) => {
                         const v = Number(e.target.value);
@@ -2629,7 +2818,7 @@ export default function Home() {
                       type="number"
                       min={min}
                       max={max}
-                      step={0.01}
+                      step={0.001}
                       value={spec.garage[key]}
                       onChange={(e) => {
                         const v = Number(e.target.value);
@@ -2641,8 +2830,8 @@ export default function Home() {
                   </label>
                 ))}
                 <div className="setting-note">
-                  Ворота: 5,20 × 2,70 м. Отметка пола гаража предварительная; её можно уточнить
-                  здесь после обмера.
+                  Размер ворот {ru(spec.garage.gateWidth, 3)} × {ru(spec.garage.gateHeight)} м.
+                  Отметку пола гаража можно уточнить после обмера.
                 </div>
                 <div className="setting-note">
                   Лестница: {spec.staircase.lowerTreads} + площадка + {spec.staircase.upperTreads}{" "}
@@ -2670,25 +2859,29 @@ export default function Home() {
             ) : (
               <>
                 <p className="modal-intro">
-                  Геометрия помещений — по «черновому плану». Старый проект дополняет сведения о
-                  проёмах, скосах и лестнице. Это редактируемая основа для обсуждения интерьера;
-                  неопределённые размеры перечислены ниже.
+                  Размеры уточнены по сканам RoomPlan и ручным обмерам. Для проёмов, скосов и
+                  лестницы также использованы проектные чертежи. Ниже перечислены допущения.
                 </p>
                 <div className="source-cards">
-                  <a href="/plans/floor-1.jpg" target="_blank" rel="noreferrer">
-                    <img src="/plans/floor-1.jpg" alt="Обмерный план первого этажа" />
-                    <span>
-                      Первый этаж
-                      <ArrowUpRight size={16} />
-                    </span>
-                  </a>
-                  <a href="/plans/floor-2.jpg" target="_blank" rel="noreferrer">
-                    <img src="/plans/floor-2.jpg" alt="Обмерный план второго этажа" />
-                    <span>
-                      Второй этаж
-                      <ArrowUpRight size={16} />
-                    </span>
-                  </a>
+                  {floorPlans.map((src, i) => (
+                    <a
+                      key={i}
+                      href={src}
+                      target="_blank"
+                      rel="noreferrer"
+                      download={src.startsWith("data:") ? `floor-${i + 1}.jpg` : undefined}
+                    >
+                      <img src={src} alt={`Обмерный план, ${i + 1} этаж`} />
+                      <span>
+                        {i === 0 ? "Первый этаж" : "Второй этаж"}
+                        {src.startsWith("data:") ? (
+                          <Download size={16} />
+                        ) : (
+                          <ArrowUpRight size={16} />
+                        )}
+                      </span>
+                    </a>
+                  ))}
                 </div>
                 {spec.assumptions.map((a) => (
                   <article className="assumption" key={a.id}>

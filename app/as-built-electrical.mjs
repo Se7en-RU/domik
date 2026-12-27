@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { electricalMount, MODULE_PITCH } from "../lib/electrical.mjs";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 
@@ -126,6 +127,57 @@ export function electricalLayerVisible(kind, enabled, superseded = false) {
   if (kind === "electrical") return enabled && !superseded;
   if (kind === "observed-electrical") return enabled;
   return undefined;
+}
+
+// Viewer only. Group the static parts of outlets and switches while they
+// still share their original materials. Keep room-level frustum culling,
+// floor-local coordinates (exploded view), and the source of each face.
+export function batchElectrical(floors, observations) {
+  const replaced = new Set(observations.map(({ plannedId }) => plannedId));
+  for (const floor of [floors[1], floors[2]]) {
+    const groups = new Map(),
+      retired = [];
+    floor.updateWorldMatrix(true, true);
+    const inverse = floor.matrixWorld.clone().invert();
+    floor.traverse((part) => {
+      if (!part.isMesh) return;
+      const { kind, roomId, electricalId } = part.userData;
+      const visible = electricalLayerVisible(kind, true, replaced.has(electricalId));
+      if (visible === undefined) return;
+      if (!visible) {
+        retired.push(part);
+        return;
+      }
+      const key = [kind, roomId, part.material.id, part.castShadow, part.receiveShadow].join("/");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(part);
+    });
+    for (const part of retired) part.removeFromParent();
+    for (const parts of groups.values()) {
+      if (parts.length < 2) continue;
+      const geometries = parts.map((part) =>
+        part.geometry
+          .clone()
+          .applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, part.matrixWorld)),
+      );
+      const geometry = mergeGeometries(geometries);
+      if (!geometry) continue;
+      const first = parts[0];
+      const { kind, roomId, floor: level } = first.userData;
+      const mesh = new THREE.Mesh(geometry, first.material);
+      mesh.name = `${roomId} ${kind}`;
+      mesh.castShadow = first.castShadow;
+      mesh.receiveShadow = first.receiveShadow;
+      let end = 0;
+      const sources = parts.map((part) => {
+        end += (part.geometry.index?.count ?? part.geometry.attributes.position.count) / 3;
+        part.removeFromParent();
+        return { name: part.name, data: part.userData, end };
+      });
+      mesh.userData = { kind, floor: level, roomId, sources };
+      floor.add(mesh);
+    }
+  }
 }
 
 export function addAsBuiltElectrical(spec, floors) {

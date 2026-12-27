@@ -35,7 +35,7 @@ test("walk lens is continuous and never exceeds its horizontal and vertical boun
   }
 });
 
-function withWalker(root, run) {
+function withWalker(root, run, requestFrame) {
   globalThis.window = new EventTarget();
   globalThis.document = new EventTarget();
   const canvas = new EventTarget();
@@ -43,7 +43,7 @@ function withWalker(root, run) {
   canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 900 });
   canvas.setPointerCapture = () => {};
   const camera = new THREE.PerspectiveCamera();
-  const walker = createWalkthrough({ camera, canvas, root });
+  const walker = createWalkthrough({ camera, canvas, root, requestFrame });
   const input = (target, type, extras) =>
     target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), extras));
   let time = 100;
@@ -60,6 +60,61 @@ function withWalker(root, run) {
     delete globalThis.document;
   }
 }
+
+test("on-demand walking wakes on input, advances while held, and sleeps after release", () => {
+  const { root } = buildHouse(originalSpec);
+  let pending = false;
+  withWalker(
+    root,
+    (walk, camera, canvas, input) => {
+      function tick(time) {
+        assert.ok(pending, "expected the next frame to be scheduled");
+        pending = false;
+        walk.update(time);
+      }
+      tick(100);
+      assert.equal(pending, false);
+      const start = camera.position.clone();
+      input(window, "keydown", { code: "KeyW" });
+      tick(10100);
+      assert.ok(camera.position.equals(start), "idle time must not become a step");
+      tick(10116);
+      assert.ok(camera.position.distanceTo(start) > 0);
+      input(window, "keyup", { code: "KeyW" });
+      tick(10132);
+      assert.equal(pending, false);
+      const touch = (type, x, y) =>
+        input(canvas, type, {
+          button: 0,
+          pointerType: "touch",
+          pointerId: 5,
+          clientX: x,
+          clientY: y,
+        });
+      const before = camera.quaternion.clone();
+      touch("pointerdown", 300, 300);
+      touch("pointermove", 330, 300);
+      tick(10200);
+      assert.ok(!camera.quaternion.equals(before));
+      touch("pointerup", 330, 300);
+      tick(10216);
+      assert.equal(pending, false);
+      touch("pointerdown", 40, 300);
+      touch("pointermove", 40, 250);
+      tick(10300);
+      tick(10316);
+      touch("pointercancel", 40, 250);
+      tick(10332);
+      assert.equal(pending, false);
+      walk.lookToward(0, 0, 0);
+      tick(10400);
+      assert.equal(pending, false);
+    },
+    () => {
+      pending = true;
+    },
+  );
+});
 
 test("keyboard and touch share a natural stride, Shift is faster, and walls still block", () => {
   const root = new THREE.Group();
