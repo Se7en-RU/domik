@@ -4,6 +4,7 @@ import test from "node:test";
 import * as THREE from "three";
 import {
   addAsBuiltElectrical,
+  batchElectrical,
   electricalLayerVisible,
   observedElectrical,
 } from "../app/as-built-electrical.mjs";
@@ -39,6 +40,44 @@ test("observed counts never overwrite the project, even when they differ", () =>
   for (const observation of groups) {
     const { id, count } = observation;
     assert.equal(root.getObjectByName(id).children.length, count * 2);
+  }
+});
+
+test("viewer electrical batches preserve visible triangles, materials and both floor transforms", () => {
+  const { root, floors } = buildHouse(spec);
+  const observations = addAsBuiltElectrical(spec, floors);
+  const replaced = new Set(observations.map((item) => item.plannedId));
+  function snapshot() {
+    const data = new Map();
+    let meshes = 0;
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      const { kind, roomId, floor, electricalId } = o.userData;
+      if (!o.isMesh || !electricalLayerVisible(kind, true, replaced.has(electricalId))) return;
+      meshes++;
+      const key = [kind, roomId, floor, o.material.uuid, o.castShadow, o.receiveShadow].join("/");
+      if (!data.has(key)) data.set(key, []);
+      const { index, attributes } = o.geometry;
+      for (let i = 0; i < index.count; i++) {
+        const vertex = new THREE.Vector3().fromBufferAttribute(attributes.position, index.getX(i));
+        data.get(key).push(vertex.applyMatrix4(o.matrixWorld));
+      }
+    });
+    return { meshes, data };
+  }
+  const before = snapshot();
+  batchElectrical(floors, observations);
+  floors[2].position.y += 4.8;
+  const after = snapshot();
+  assert.ok(after.meshes < before.meshes / 4);
+  assert.equal(after.data.size, before.data.size);
+  for (const [key, vertices] of before.data) {
+    const current = after.data.get(key);
+    assert.equal(current.length, vertices.length);
+    for (const [i, v] of vertices.entries()) {
+      if (key.split("/")[2] === "2") v.y += 4.8;
+      assert.ok(v.distanceTo(current[i]) < 0.000002, key);
+    }
   }
 });
 

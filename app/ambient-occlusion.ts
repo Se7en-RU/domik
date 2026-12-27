@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 
+const fadeDistance = 10;
+
 // Reuse the depth from the colour render: no second draw of the whole house.
 // A smaller AO buffer leaves enough budget to multisample the colour pass.
 export function createAmbientOcclusion(
@@ -126,11 +128,11 @@ export function createAmbientOcclusion(
         // Reject unreliable dark dots at thin silhouettes. Neighbouring
         // pixels on the same surface still retain the contact shadow.
         float silhouette = smoothstep(0.03, 0.17, slope / max(depth,0.1));
-        return mix(contact, 1.0, max(0.62*silhouette,smoothstep(3.0, 10.0, depth)));
+        return mix(contact, 1.0, max(0.62*silhouette,smoothstep(3.0, ${fadeDistance.toFixed(1)}, depth)));
       }
       void main() {
         vec3 base = texture2D(tColor, vUv).rgb;
-        float contact = sampleOcclusion(vUv);
+        float contact = amount > 0.0 ? sampleOcclusion(vUv) : 1.0;
         #if DOMIK_POST_AA == 1
         // Area resolve for the single-sample fallback. No frame history.
         vec2 o = invSize * 0.375;
@@ -197,8 +199,20 @@ export function createAmbientOcclusion(
 
   return {
     resize,
-    render(walk: boolean) {
-      mat.uniforms.amount.value = walk ? (desktop ? 0.84 : 0.76) : desktop ? 0.58 : 0.47;
+    render(walk: boolean, closestDepth = 0) {
+      // When all geometry is past the existing fade, the shader produces
+      // exactly 1.0 everywhere. Keep HDR, MSAA and the colour resolve.
+      const useAO = closestDepth < fadeDistance;
+      mat.uniforms.cameraNear.value = camera.near;
+      mat.uniforms.amount.value = !useAO
+        ? 0
+        : walk
+          ? desktop
+            ? 0.84
+            : 0.76
+          : desktop
+            ? 0.58
+            : 0.47;
       ao.gtaoMaterial.uniforms.scale.value = walk ? 1.48 : 1.08;
       if (!renderable) {
         renderer.render(scene, camera);
@@ -208,7 +222,7 @@ export function createAmbientOcclusion(
       renderer.render(scene, camera);
       // The G-buffer is already filled above. Off suppresses the built-in
       // blend; we composite the denoised result in linear light ourselves.
-      ao.render(renderer, buffer, buffer, 0, false);
+      if (useAO) ao.render(renderer, buffer, buffer, 0, false);
       renderer.setRenderTarget(null);
       composite.render(renderer);
     },

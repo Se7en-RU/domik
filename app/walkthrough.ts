@@ -23,12 +23,13 @@ type Options = {
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
   root: THREE.Object3D;
+  requestFrame?: () => void;
   doorBlocks?: (x: number, z: number, ground: number, radius: number) => boolean;
 };
 
 // Use the actual split wall meshes and surfaces, not room rectangles. Doorways
 // therefore stay open, and the same staircase treads used by the drawings carry the camera.
-export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options) {
+export function createWalkthrough({ camera, canvas, root, doorBlocks, requestFrame }: Options) {
   let active = false;
   let previousTime = 0;
   let yaw = Math.PI;
@@ -117,6 +118,7 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
         ground = y;
         eye = y + EYE;
         camera.position.set(px, eye, pz);
+        requestFrame?.();
         return true;
       }
     }
@@ -135,6 +137,7 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
   function turn(dx: number, dy: number, sensitivity = 0.004) {
     yaw -= dx * sensitivity;
     pitch = THREE.MathUtils.clamp(pitch - dy * sensitivity, -1.42, 1.42);
+    requestFrame?.();
   }
   const clear = () => {
     pressed.clear();
@@ -165,10 +168,11 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
     )
       return;
     pressed.add(event.code);
+    requestFrame?.();
     if (!event.code.startsWith("Shift")) event.preventDefault();
   }
   function keyup(event: KeyboardEvent) {
-    pressed.delete(event.code);
+    if (pressed.delete(event.code)) requestFrame?.();
   }
   function pointerdown(event: PointerEvent) {
     if (!active || event.button > 0) return;
@@ -192,9 +196,10 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
       turn(event.clientX - g.x, event.clientY - g.y, event.pointerType === "touch" ? 0.006 : 0.004);
     g.x = event.clientX;
     g.y = event.clientY;
+    if (!g.look) requestFrame?.();
   }
   function pointerup(event: PointerEvent) {
-    gestures.delete(event.pointerId);
+    if (gestures.delete(event.pointerId)) requestFrame?.();
     if (active && event.pointerType !== "touch") canvas.style.cursor = "grab";
   }
   window.addEventListener("keydown", keydown);
@@ -258,10 +263,12 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
       if (d < 0.001) return;
       yaw = Math.atan2(-dx, -dz);
       pitch = THREE.MathUtils.clamp(Math.atan2(y - camera.position.y, d), -1.42, 1.42);
+      requestFrame?.();
     },
     setMove(forward: number, strafe: number) {
       moveForward = THREE.MathUtils.clamp(forward, -1, 1);
       moveSide = THREE.MathUtils.clamp(strafe, -1, 1);
+      requestFrame?.();
     },
     update(now = performance.now()) {
       if (!active) return;
@@ -291,10 +298,13 @@ export function createWalkthrough({ camera, canvas, root, doorBlocks }: Options)
           }
         }
       }
-      eye += (ground + EYE - eye) * (1 - Math.exp(-dt * 16));
+      const gap = ground + EYE - eye;
+      eye = Math.abs(gap) < 0.00001 ? ground + EYE : eye + gap * (1 - Math.exp(-dt * 16));
       camera.position.y = eye;
       look.set(pitch, yaw, 0);
       camera.quaternion.setFromEuler(look);
+      if (forward || strafe || eye !== ground + EYE) requestFrame?.();
+      else if (requestFrame) previousTime = 0;
     },
     dispose() {
       if (active) {

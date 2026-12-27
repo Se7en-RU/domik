@@ -230,7 +230,6 @@ export function createDaylight(
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
   sun.shadow.bias = -0.000075;
-  sun.shadow.normalBias = 0.008;
 
   // One stable orthographic frustum covers both storeys. Reserve space
   // for the exploded model only while surveying the building.
@@ -238,6 +237,9 @@ export function createDaylight(
   function fitSun(inside: boolean) {
     if (fitted === inside) return;
     fitted = inside;
+    // The survey shadow covers the exploded floors. Allow for its larger
+    // texel footprint on the exposed wall tops at grazing incidence.
+    sun.shadow.normalBias = inside ? 0.008 : 0.024;
     const region = bounds.isEmpty()
       ? new THREE.Box3(new THREE.Vector3(-8, -2, -8), new THREE.Vector3(8, 8, 8))
       : bounds.clone().expandByScalar(inside ? 0.12 : 1.6);
@@ -274,10 +276,10 @@ export function createDaylight(
   return {
     sun,
     direction,
-    setView(plan: boolean, inside: boolean) {
+    setView(plan: boolean, inside: boolean, studio = false) {
       fitSun(inside);
       sun.intensity = inside ? 5.9 : 3.05;
-      sky.visible = !plan;
+      sky.visible = !plan && !studio;
       // The global environment supplies material response, not unshadowed
       // full-intensity skylight through roofs. Windows light enclosed rooms.
       const lit = inside && !!interior;
