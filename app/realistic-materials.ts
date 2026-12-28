@@ -12,6 +12,7 @@ const roughness: Record<ArchitecturalFinish, number> = {
 };
 const configured = new WeakMap<THREE.MeshStandardMaterial, ArchitecturalFinish>();
 
+export const finishOf = (m: THREE.MeshStandardMaterial) => configured.get(m);
 export function houseFinish(
   kind: string,
   roomId = "",
@@ -123,7 +124,8 @@ const pattern: Record<ArchitecturalFinish, string> = {
     float fuzz = domikFilteredNoise(p * 89.0) - 0.5;
     domikAlbedo = 1.0 + threads * 0.11 + nap * 0.12 + fuzz * 0.058;
     domikHeight = threads * 0.00052 + fuzz * 0.00033;
-    domikRough = nap * 0.10 + threads * 0.06;
+    domikRough = nap * 0.14 + threads * 0.11 + fuzz*.065;
+ domikAlbedo+=.035*threads*nap;
   `,
   joinery: /* glsl */ `
     vec2 p = domikSurface(vDomikWorld);
@@ -134,7 +136,7 @@ const pattern: Record<ArchitecturalFinish, string> = {
     float rays = domikFilteredNoise(vec2(p.x * 14.0, p.y * 39.0)) - 0.5;
     domikAlbedo = 1.0 + (flow - 0.5) * 0.21 + grain * 0.24 + pores * 0.11 + rays * 0.045;
     domikHeight = grain * 0.00075 + pores * 0.00028;
-    domikRough = grain * 0.09 + pores * 0.18;
+    domikRough = grain * 0.14 + pores * 0.22;
     domikCoatRough = pores * 0.13;
   `,
   oak: /* glsl */ `
@@ -168,11 +170,13 @@ const pattern: Record<ArchitecturalFinish, string> = {
       (stone.y - stone.x * 0.45) * 3.6));
     float veins = smoothstep(0.31, 0.47, abs(stratum - 0.51));
     float specks = texture2D(uDomikMicro, p * 3.8).g - 0.5;
-    float body = mix(0.97, 1.04, panel) + (wash - 0.5) * 0.081 + (stratum - 0.5) * 0.059
+    float mineral = domikFilteredNoise(stone*vec2(23.,17.)+stratum*2.);
+    float hairline = 1.-smoothstep(.005,.023,abs(stratum-.37+.08*mineral));
+    float body = -.042*hairline + mix(0.97, 1.04, panel) + (wash - 0.5) * 0.081 + (stratum - 0.5) * 0.059
       - veins * 0.061 + specks * 0.022;
     domikAlbedo = mix(body + chamfer * 0.045, body * 0.79 + specks * 0.09, grout);
     domikHeight = -grout * 0.0018 - chamfer * 0.00035 + specks * mix(0.00006, 0.00043, grout);
-    domikRough = (wash - 0.5) * 0.083 + grout * 0.44 + chamfer * 0.10;
+    domikRough = (wash - 0.5) * 0.083 + grout * 0.55 + hairline*.06 + chamfer * 0.10;
     domikCoat = 1.0 - grout;
     domikCoatRough = (wash - 0.5) * 0.067 + chamfer * 0.13;
   `,
@@ -195,7 +199,7 @@ const pattern: Record<ArchitecturalFinish, string> = {
     float stipple = texture2D(uDomikMicro, p * vec2(5.1, 5.3)).g - 0.5;
     domikAlbedo = 1.0 + (trowel - 0.5) * 0.041 + (relief - 0.5) * 0.023 + stipple * 0.015;
     domikHeight = (relief - 0.5) * 0.00031 + stipple * 0.00022;
-    domikRough = (trowel - 0.5) * 0.056 + (relief - 0.5) * 0.028 + stipple * 0.10;
+    domikRough = (trowel - 0.5) * 0.056 + (relief - 0.5) * 0.028 + stipple * 0.13 + .025*(trowel-.5);
   `,
 };
 

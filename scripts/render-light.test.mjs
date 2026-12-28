@@ -69,3 +69,25 @@ test("thin glazing retains the pane geometry, supplies reflection without depth 
   pane.geometry.dispose();
   pane.material.dispose();
 });
+
+import { lit, solarVector, times, photoSize } from "../app/sun.ts";
+test("sun moves from the east across the kitchen facade to the west", () => {
+  for (const t of Object.keys(times))
+    assert.ok(Math.abs(Math.hypot(...solarVector(t)) - 1) < 1e-10);
+  assert.ok(solarVector("morning")[0] < 0);
+  assert.ok(solarVector("day")[2] < -0.65);
+  assert.ok(solarVector("sunset")[0] > 0);
+  assert.ok(times.night.fill < times.evening.fill);
+});
+test("manual light switches override presets independently", () => {
+  const settings = { time: "night", switches: { "F1-KITCHEN": false } };
+  assert.equal(lit(settings, "F1-KITCHEN"), false);
+  assert.equal(lit(settings, "F2-BED"), true);
+  assert.equal(lit({ ...settings, switches: {} }, "F1-KITCHEN"), true);
+  assert.equal(lit({ time: "day", switches: {} }, "F1-HALL"), false);
+});
+test("photo export keeps the current aspect and caps the long edge", () => {
+  assert.deepEqual(photoSize(16 / 9, 3840), [3840, 2160]);
+  assert.deepEqual(photoSize(9 / 16, 3840), [2160, 3840]);
+  assert.deepEqual(photoSize(1, 1280), [1280, 1280]);
+});

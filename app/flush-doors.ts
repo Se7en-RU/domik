@@ -227,8 +227,8 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
       framePose.setPosition(d.cx, o.sill, d.cz);
       const metal = new THREE.MeshStandardMaterial({
         color: silver,
-        roughness: 0.32,
-        metalness: 0.42,
+        roughness: 0.28,
+        metalness: 0.68,
       });
       const paint = new THREE.MeshStandardMaterial({ color: enamel, roughness: 0.78 });
       function attach(
@@ -298,8 +298,24 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         const x = d.width - 0.064;
         const y = Math.min(1.025, height * 0.52);
         const z = faceCenter + (side * T) / 2;
-        const rosette = new THREE.CylinderGeometry(0.022, 0.022, 0.006, 24);
-        rosette.rotateX(Math.PI / 2).translate(x, y, z + side * 0.003);
+        // Turned rim and recessed centre, all part of the same moving leaf.
+        const profile = [
+          [0, 0],
+          [0.021, 0],
+          [0.022, 0.001],
+          [0.022, 0.0049],
+          [0.021, 0.006],
+          [0.012, 0.006],
+          [0.011, 0.005],
+          [0.0095, 0.005],
+          [0.0095, 0.007],
+          [0, 0.007],
+        ];
+        const rosette = new THREE.LatheGeometry(
+          profile.map(([r, h]) => new THREE.Vector2(r, h)),
+          32,
+        );
+        rosette.rotateX((side * Math.PI) / 2).translate(x, y, z);
         attach(rosette, metal, "DoorRosette", "flush-door");
         const neck = new THREE.CylinderGeometry(0.009, 0.009, 0.036, 16);
         neck.rotateX(Math.PI / 2).translate(x, y, z + side * 0.023);

@@ -1,3 +1,5 @@
+import { pointInPolygon } from "../lib/dimensions.mjs";
+import { lit, times, type Lighting } from "./sun";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
 
@@ -13,20 +15,51 @@ export function createWindowLighting(
   full: boolean,
   sun: THREE.Vector3,
   walls: ApertureWall[],
+  rooms: { id: string; floor: number; polygon: number[][]; label: number[] }[],
+  upper: number,
 ) {
   if (!uniformsReady) {
     RectAreaLightUniformsLib.init();
     uniformsReady = true;
   }
-  const { volume, irradiance, origin, scale } = bakeApertureField(
-    [...byRoom.values()].flat(),
-    bounds,
-    full,
-    sun,
-    walls,
-  );
+  const bake = () => bakeApertureField([...byRoom.values()].flat(), bounds, full, sun, walls);
+  const field = bake();
+  const { origin, scale } = field,
+    volume = { value: field.volume },
+    irradiance = { value: field.irradiance };
+  const tint = new THREE.Color(),
+    bounceColor = new THREE.Color();
   const active = { value: false };
 
+  // Bake one soft pool of light per room, clipped to its measured outline.
+  // A separate channel for each floor keeps rooms independent with a constant sampler count.
+  const n = 256,
+    lampPixels = new Uint8Array(n * n * 2),
+    lampMap = new THREE.DataTexture(lampPixels, n, n, THREE.RGFormat);
+  lampMap.minFilter = lampMap.magFilter = THREE.LinearFilter;
+  const masks = rooms.map((room) => {
+    const xs = room.polygon.map((p) => p[0]),
+      zs = room.polygon.map((p) => p[1]);
+    const x0 = Math.min(...xs),
+      x1 = Math.max(...xs),
+      z0 = Math.min(...zs),
+      z1 = Math.max(...zs);
+    const indices: number[] = [],
+      values: number[] = [];
+    for (let j = 0; j < n; j++) {
+      const z = origin.z + (j + 0.5) / (n * scale.z);
+      if (z < z0 || z > z1) continue;
+      for (let i = 0; i < n; i++) {
+        const x = origin.x + (i + 0.5) / (n * scale.x);
+        if (x < x0 || x > x1 || !pointInPolygon([x, z], room.polygon)) continue;
+        const d = ((x - room.label[0]) / (x1 - x0)) ** 2 + ((z - room.label[1]) / (z1 - z0)) ** 2;
+        indices.push(2 * (j * n + i) + room.floor - 1);
+        values.push(Math.round(100 + 155 / (1 + 4 * d)));
+      }
+    }
+    return { id: room.id, indices, values };
+  });
+  let time: Lighting["time"] = "day";
   // Two floors share one RG map. Bake broad penumbrae under furniture
   // and narrow contacts at the base of walls, including off-screen objects.
   const size = full ? 768 : 512;
@@ -56,8 +89,8 @@ export function createWindowLighting(
       if (gap > 0.9 || max.y - min.y < 0.018) return;
       const narrow = Math.min(max.x - min.x, max.z - min.z);
       if (wall && narrow > 0.5) return;
-      const blur = wall ? 0.064 : 0.047 + 0.33 * gap;
-      const strength = ((wall ? 0.56 : 0.84) * Math.min(1, narrow * 14)) / (1 + 2.6 * gap);
+      const blur = wall ? 0.085 : 0.052 + 0.38 * gap;
+      const strength = ((wall ? 0.48 : 0.78) * Math.min(1, narrow * 14)) / (1 + 2.6 * gap);
       const x0 = Math.max(0, Math.floor((min.x - blur - origin.x) / dx));
       const z0 = Math.max(0, Math.floor((min.z - blur - origin.z) / dz));
       for (let j = z0; j < size && j * dz + origin.z < max.z + blur; j++) {
@@ -100,15 +133,19 @@ export function createWindowLighting(
         walkLight: active,
         floorContacts: { value: contacts },
         isFloorFinish: { value: floor },
-        windowField: { value: volume },
-        floorBounce: { value: irradiance },
+        windowField: volume,
+        lampMap: { value: lampMap },
+        skyTint: { value: tint },
+        bounceColor: { value: bounceColor },
+        floorBounce: irradiance,
         fieldOrigin: { value: origin },
         fieldScale: { value: scale },
       });
       shader.fragmentShader =
         `
         uniform bool walkLight, isFloorFinish;
-        uniform sampler2D floorContacts;
+        uniform sampler2D floorContacts,lampMap;
+        uniform vec3 skyTint,bounceColor;
         uniform highp sampler3D windowField,floorBounce;
         uniform vec3 fieldOrigin,fieldScale;
       ` +
@@ -116,34 +153,41 @@ export function createWindowLighting(
           "#include <lights_fragment_end>",
           `
         #include <lights_fragment_end>
-        if(walkLight){
+        {
           vec3 worldP=cameraPosition - vViewPosition * mat3(viewMatrix);
           vec3 coord=(worldP-fieldOrigin)*fieldScale;
           vec3 worldN=normal * mat3(viewMatrix);
           // Sample from the visible face of a partition, not inside its masonry.
           vec3 sampleCoord=coord+worldN*.095*fieldScale;
-          vec4 field=texture(windowField,sampleCoord);
-          vec4 bounce=texture(floorBounce,sampleCoord);
-          vec3 skyDir=(field.rgb-vec3(128./255.))*2.02;
-          vec3 bounceDir=(bounce.rgb-vec3(128./255.))*2.02;
-          // The lobe broadens only where the visible aperture subtends a wide
-          // solid angle. Never add a uniform unoccluded wash to the room.
-          float skyCos=max(0.0,dot(worldN,skyDir))+.27*max(0.,1.-length(skyDir));
-          float bounceCos=max(0.0,dot(worldN,bounceDir))+.37*max(0.,1.-length(bounceDir));
-          // A single averaged direction misses softer lateral transfer between
-          // interior walls. Use a bounded wrap of the visible fields for that
-          // lobe, so masonry can still bring every window contribution to zero.
-          float lateral = 1. - abs(worldN.y);
-          vec3 sky=vec3(.87,.94,1.)*skyCos*field.a*field.a*18.6;
-          float fill=lateral*min(.92,7.8*field.a*field.a+31.*bounce.a*bounce.a);
-          vec3 bounced=vec3(1.,.88,.75)*bounceCos*bounce.a*bounce.a*17.0
-            +vec3(1.,.95,.87)*fill;
-          reflectedLight.indirectDiffuse+=BRDF_Lambert(material.diffuseColor)*(sky+bounced);
-          if(isFloorFinish){
-            vec2 occlusion = texture2D(floorContacts,coord.xz).rg;
-            float visibility = 1. - (worldP.y > 1.5 ? occlusion.g : occlusion.r);
-            reflectedLight.indirectDiffuse *= visibility;
-            reflectedLight.directDiffuse *= visibility;
+          vec2 lamps=texture2D(lampMap,sampleCoord.xz).rg;
+          float lamp=worldP.y>${upper.toFixed(3)}-0.03?lamps.g:lamps.r;
+          vec3 warmth=vec3(1.,.693,.415)*lamp*(1.32+.68*worldN.y);
+          reflectedLight.indirectDiffuse+=BRDF_Lambert(material.diffuseColor)*warmth;
+          if(walkLight){
+            vec4 field=texture(windowField,sampleCoord);
+            vec4 bounce=texture(floorBounce,sampleCoord);
+            vec3 skyDir=(field.rgb-vec3(128./255.))*2.02;
+            vec3 bounceDir=(bounce.rgb-vec3(128./255.))*2.02;
+            // The lobe broadens only where the visible aperture subtends a wide
+            // solid angle. Never add a uniform unoccluded wash to the room.
+            float skyCos=max(0.0,dot(worldN,skyDir))+.27*max(0.,1.-length(skyDir));
+            float bounceCos=max(0.0,dot(worldN,bounceDir))+.37*max(0.,1.-length(bounceDir));
+            // A single averaged direction misses softer lateral transfer between
+            // interior walls. Use a bounded wrap of the visible fields for that
+            // lobe, so masonry can still bring every window contribution to zero.
+            float lateral = 1. - abs(worldN.y);
+            vec3 sky=vec3(.87,.94,1.)*skyCos*field.a*field.a*18.6;
+            float fill=lateral*min(.92,7.8*field.a*field.a+31.*bounce.a*bounce.a);
+            vec3 bounced=vec3(1.,.88,.75)*bounceCos*bounce.a*bounce.a*17.0
+              +vec3(1.,.95,.87)*fill;
+            reflectedLight.indirectDiffuse+=BRDF_Lambert(material.diffuseColor)*(sky*skyTint+bounced*bounceColor);
+            if(isFloorFinish){
+              vec2 occlusion = texture2D(floorContacts,coord.xz).rg;
+              float visibility = 1. - (worldP.y > 1.5 ? occlusion.g : occlusion.r);
+              reflectedLight.indirectDiffuse *= visibility;
+              reflectedLight.directDiffuse *= visibility;
+              reflectedLight.indirectSpecular*=sqrt(visibility);
+            }
           }
         }
       `,
@@ -178,10 +222,37 @@ export function createWindowLighting(
       key.shadow.camera.near = 0.07;
       key.shadow.bias = -0.00038;
       key.shadow.normalBias = 0.009;
+      key.userData.basePower = key.intensity;
       keys.push(key);
       group.add(key, key.target);
     }
   return {
+    setLighting(settings: Lighting) {
+      const t = times[settings.time];
+      if (time !== settings.time) {
+        time = settings.time;
+        const next = bake();
+        volume.value.dispose();
+        irradiance.value.dispose();
+        volume.value = next.volume;
+        irradiance.value = next.irradiance;
+      }
+      tint.set(0xffffff).lerp(new THREE.Color(t.horizon), 0.35).multiplyScalar(t.fill);
+      bounceColor
+        .set(0xffffff)
+        .lerp(new THREE.Color(t.sun), 0.62)
+        .multiplyScalar(0.45 * t.fill + (0.55 * t.power) / 5.9);
+      for (const key of keys) key.intensity = key.userData.basePower * t.fill;
+      lampPixels.fill(0);
+      for (const m of masks)
+        if (lit(settings, m.id)) {
+          const power = settings.time === "day" || settings.time === "morning" ? 0.33 : 1;
+          m.indices.forEach((index, i) => {
+            lampPixels[index] = m.values[i] * power;
+          });
+        }
+      lampMap.needsUpdate = true;
+    },
     attach,
     bakeContacts,
     invalidate() {
@@ -198,8 +269,9 @@ export function createWindowLighting(
       group.removeFromParent();
       keys.forEach((k) => k.dispose());
       contacts.dispose();
-      irradiance.dispose();
-      volume.dispose();
+      lampMap.dispose();
+      irradiance.value.dispose();
+      volume.value.dispose();
     },
   };
 }
