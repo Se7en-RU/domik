@@ -126,3 +126,32 @@ test("photo tiles cover every output pixel exactly once with a denoising margin"
     assert.equal(area, w * h);
   }
 });
+
+import { tvIrradiance, tvStrips, tvLightMap } from "../app/bedroom-fixtures.ts";
+test("screen backlight follows the finite width and both rails", () => {
+  for (const y of tvStrips.height) {
+    const centre = tvIrradiance(0, y);
+    assert.ok(centre > 0.9 && centre <= 1);
+    assert.ok(tvIrradiance(0, y + 0.18) < centre * 0.2);
+    assert.ok(tvIrradiance(tvStrips.length / 2 + 0.24, y) < centre * 0.05);
+    assert.equal(tvIrradiance(-0.34, y), tvIrradiance(0.34, y));
+  }
+  const map = tvLightMap();
+  assert.equal(map.channel, 1);
+  assert.ok(map.image.data.some((v, i) => i % 4 === 0 && v > 200));
+  map.dispose();
+});
+
+import { foliage } from "../app/foliage.ts";
+test("the indoor plant is a single mesh with complete normals and UVs", () => {
+  const geometry = foliage();
+  const { position, normal, color, uv } = geometry.attributes;
+  for (const attribute of [normal, color, uv]) {
+    assert.equal(attribute.count, position.count);
+    assert.ok(attribute.array.every(Number.isFinite));
+  }
+  geometry.computeBoundingBox();
+  assert.ok(geometry.boundingBox.min.y < 0.54 && geometry.boundingBox.max.y < 1.35);
+  assert.ok(geometry.index.array.every((i) => i < position.count));
+  geometry.dispose();
+});

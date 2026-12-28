@@ -60,3 +60,42 @@ export function sconceWallIrradiance() {
   map.needsUpdate = true;
   return map;
 }
+
+// The strips sit behind the TV. Evaluate their finite extent in the wall
+// plane once, including a wider, weaker lobe from the diffuser.
+export const tvStrips = { height: [1.09, 1.825], length: 1.22 };
+export function tvIrradiance(z: number, y: number) {
+  const half = tvStrips.length / 2;
+  let sum = 0;
+  for (const center of tvStrips.height) {
+    const dy = y - center;
+    const band = (spread: number) => {
+      const d = Math.hypot(dy, spread);
+      const end = (t: number) => t / Math.hypot(t, d);
+      return 0.5 * (end(z + half) - end(z - half)) * (spread / d) ** 2;
+    };
+    sum += 0.74 * band(0.037) + 0.26 * band(0.115);
+  }
+  return Math.min(1, sum);
+}
+
+export function tvLightMap() {
+  const size = 256;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j++)
+    for (let i = 0; i < size; i++) {
+      const value = tvIrradiance(
+        ((i + 0.5) / size - 0.5) * wallChart.width,
+        ((j + 0.5) / size) * wallChart.height,
+      );
+      pixels.set(
+        [Math.round(255 * value), Math.round(183 * value), Math.round(110 * value), 255],
+        4 * (j * size + i),
+      );
+    }
+  const map = new THREE.DataTexture(pixels, size, size);
+  map.channel = 1;
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}

@@ -183,7 +183,8 @@ export function createWindowLighting(
           // A broad ceiling reflection keeps polished hardware readable in a
           // lit room even when the outdoor environment has faded to night.
           vec3 toEye=normalize(cameraPosition-worldP);
-          float specY=clamp(dot(reflect(-toEye,worldN),toLamp),0.,1.);
+          vec3 reflectedView=reflect(-toEye,worldN);
+          float specY=clamp(dot(reflectedView,toLamp),0.,1.);
           float highlight=pow(specY,mix(18.,2.,material.roughness));
           reflectedLight.indirectSpecular+=material.specularColor*warmth*(.014+.14*highlight);
           if(walkLight){
@@ -198,6 +199,14 @@ export function createWindowLighting(
             // A single averaged direction misses softer lateral transfer between
             // interior walls. Use a bounded wrap of the visible fields for that
             // lobe, so masonry can still bring every window contribution to zero.
+            // Use the aperture field's lobe for a local reflection on
+            // satin and polished finishes. Blocked windows contribute zero.
+            float coherence=clamp(length(skyDir),0.,1.);
+            float alignment=clamp(dot(reflectedView,skyDir)/max(.15,coherence),0.,1.);
+            float gloss=1.-material.roughness;
+            float pane=pow(alignment,3.+gloss*gloss*26.);
+            reflectedLight.indirectSpecular+=material.specularColor*skyTint*
+              (pane*field.a*field.a*coherence*gloss*6.);
             float lateral = 1. - abs(worldN.y);
             vec3 sky=vec3(.87,.94,1.)*skyCos*field.a*field.a*18.6;
             float fill=lateral*min(.92,7.8*field.a*field.a+31.*bounce.a*bounce.a);

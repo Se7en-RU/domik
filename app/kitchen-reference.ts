@@ -1,3 +1,4 @@
+import { foliage } from "./foliage";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type house from "../lib/house.json";
@@ -57,10 +58,20 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
     emissiveIntensity: 1.65,
     roughness: 0.7,
   });
-  const porcelain = finish(0xdcd9cc, 0.66);
+  const porcelain = new THREE.MeshPhysicalMaterial({
+    color: 0xdcd9cc,
+    roughness: 0.43,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.22,
+    side: THREE.DoubleSide,
+  });
   const potDark = finish(0x736b55, 0.91);
-  const leaf = finish(0x4f6340, 0.86);
-  const leafLight = finish(0x6a764c, 0.8);
+  const leaf = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    roughness: 0.66,
+  });
+  const crown = foliage();
   const chrome = finish(0x96948f, 0.29, 0.72);
   const appliance = new THREE.MeshPhysicalMaterial({
     color: 0x1d2123,
@@ -345,37 +356,35 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
     segment(hi + 0.027, far, 1.4, true);
   }
 
-  function plant(group: THREE.Group, x: number, y: number, z: number, size: number) {
-    place(
-      group,
-      new THREE.CylinderGeometry(size * 0.29, size * 0.21, size * 0.56, 20),
-      porcelain,
-      x,
-      y + size * 0.28,
-      z,
+  function ceramic(profile: number[][]) {
+    return new THREE.LatheGeometry(
+      profile.map(([r, y]) => new THREE.Vector2(r, y)),
+      32,
     );
+  }
+  function plant(group: THREE.Group, x: number, y: number, z: number, size: number) {
+    const pot = ceramic([
+      [0, 0],
+      [0.195, 0],
+      [0.21, 0.014],
+      [0.281, 0.515],
+      [0.29, 0.523],
+      [0.29, 0.552],
+      [0.282, 0.56],
+      [0.266, 0.56],
+      [0.258, 0.546],
+      [0.25, 0.48],
+    ]);
+    place(group, pot, porcelain, x, y, z).scale.setScalar(size);
     place(
       group,
-      new THREE.CylinderGeometry(size * 0.263, size * 0.26, 0.008, 16),
+      new THREE.CylinderGeometry(0.257, 0.254, 0.014, 24),
       potDark,
       x,
-      y + size * 0.545,
+      y + size * 0.531,
       z,
-    );
-    for (let i = 0; i < 13; i++) {
-      const a = i * 2.399963;
-      const spread = size * (0.18 + 0.05 * (i % 5));
-      const stalk = place(
-        group,
-        new THREE.SphereGeometry(1, 9, 6),
-        i % 3 === 0 ? leafLight : leaf,
-        x + Math.cos(a) * spread,
-        y + size * (0.8 + 0.05 * (i % 5)),
-        z + Math.sin(a) * spread,
-      );
-      stalk.scale.set(size * 0.105, size * 0.29, size * 0.036);
-      stalk.rotation.set(Math.sin(a) * 0.8, -a, -Math.cos(a) * 0.8);
-    }
+    ).scale.setScalar(size);
+    place(group, crown, leaf, x, y, z).scale.setScalar(size);
   }
   const island = groups.get("F1-FUR-ISLAND");
   if (island) {
@@ -392,7 +401,16 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
     plant(island, -0.058, y + 0.02, 0, 0.21);
     place(
       island,
-      new THREE.CylinderGeometry(0.034, 0.029, 0.073, 20),
+      ceramic([
+        [0, -0.0365],
+        [0.026, -0.0365],
+        [0.029, -0.033],
+        [0.034, 0.035],
+        [0.033, 0.0365],
+        [0.031, 0.0365],
+        [0.026, -0.028],
+        [0, -0.028],
+      ]),
       porcelain,
       0.072,
       y + 0.057,

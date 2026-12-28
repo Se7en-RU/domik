@@ -26,7 +26,7 @@ import { configureThinGlazing } from "./window-glazing";
 import { createAmbientOcclusion } from "./ambient-occlusion";
 import { configureHouseMaterial } from "./realistic-materials";
 import { createOutdoorGround } from "./outdoor";
-import { createBedroomFurniture, wovenFabric } from "./bedroom-furniture";
+import { createBedroomFurniture, wovenFabric, nightstandOak } from "./bedroom-furniture";
 import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
@@ -1272,9 +1272,10 @@ const Scene = React.memo(function Scene({
     floors[2].add(upperEnvelope);
     const interior = createInteriorScene(root, floors, spec);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
-    const linen = wovenFabric(false);
-    const bedroomFurniture = createBedroomFurniture(spec, linen);
-    const bedroomDetails = createBedroomDetails(spec, linen);
+    const linen = wovenFabric(false),
+      grain = nightstandOak();
+    const bedroomFurniture = createBedroomFurniture(spec, linen, grain);
+    const bedroomDetails = createBedroomDetails(spec, linen, grain);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
     // Emitters are positioned from measured openings, never from the camera.
     const levelTwo = spec.parameters.groundHeight + spec.parameters.slabThickness;
@@ -1730,13 +1731,22 @@ const Scene = React.memo(function Scene({
         const m = o.material;
         if (seen.has(m)) return;
         seen.add(m);
+        if (m instanceof THREE.MeshStandardMaterial && m.lightMap) {
+          const intensity = m.lightMapIntensity;
+          dimmers.push((setting) => {
+            m.lightMapIntensity = lit(setting, id) ? intensity : 0;
+          });
+        }
         if (m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() !== 0) {
           const base = m.emissiveIntensity;
           dimmers.push((setting) => {
             m.emissiveIntensity =
               base * (m.transparent ? times[setting.time].fill : lit(setting, id) ? 1 : 0);
           });
-        } else if (m instanceof THREE.MeshBasicMaterial && m.color.r > 0.9 && m.color.g > 0.55) {
+        } else if (
+          m instanceof THREE.MeshBasicMaterial &&
+          ((m.color.r > 0.9 && m.color.g > 0.55) || m.userData.diffuser === true)
+        ) {
           const color = m.color.clone();
           dimmers.push((setting) => {
             m.color.copy(color).multiplyScalar(lit(setting, id) ? 1 : 0.12);
@@ -1750,6 +1760,7 @@ const Scene = React.memo(function Scene({
     fixtures(bedroomDetails.group, BEDROOM);
     fixtures(garage.fixtures, spec.garage.roomId);
     fixtures(office.furniture, "F1-OFFICE");
+    fixtures(office.finishes, "F1-OFFICE");
     root.traverse((o) => {
       if (
         o instanceof THREE.Mesh &&
@@ -1890,7 +1901,11 @@ const Scene = React.memo(function Scene({
       // Keep light counts stable across switches to reuse compiled PBR programs.
       bedroomDetails.lights.visible = isWalk || (!isPlan && floor !== "1" && !split);
       referenceSurfaces.setSconces(bedroomDetails.lights.visible && lit(s.lighting, BEDROOM));
-      kitchenLights.visible = office.lights.visible = isWalk;
+      kitchenLights.visible =
+        isWalk && s.furniture && !s.design.rooms["F1-KITCHEN"]?.furniture.length;
+      office.lights.visible = isWalk;
+      office.furnitureLights.visible =
+        isWalk && s.furniture && !s.design.rooms["F1-OFFICE"]?.furniture.length;
       for (const light of garageLights) light.visible = isWalk;
       const previous = lastVisibility;
       if (previous?.deepShadows !== s.deepShadows || previous.landscape !== s.landscape)

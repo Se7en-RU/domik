@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
-import { wovenFabric } from "./bedroom-furniture";
-import { sconces } from "./bedroom-fixtures";
+import { wovenFabric, nightstandOak } from "./bedroom-furniture";
+import { sconces, tvLightMap, tvStrips, wallChart } from "./bedroom-fixtures";
 import { upperHeightAt } from "../lib/model.mjs";
 
 type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
@@ -12,6 +12,7 @@ const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as cons
 export function createBedroomDetails(
   spec: typeof originalSpec,
   linen = wovenFabric(false),
+  grain = nightstandOak(),
 ): {
   group: THREE.Group;
   lights: THREE.Group;
@@ -42,7 +43,36 @@ export function createBedroomDetails(
     metalness: 0.26,
   });
   const carbon = new THREE.MeshStandardMaterial({ color: 0x251d18, roughness: 0.8 });
-  const consoleOak = new THREE.MeshStandardMaterial({ color: 0x9d7355, roughness: 0.56 });
+  const consoleOak = new THREE.MeshStandardMaterial({
+    ...grain,
+    color: 0x9d7355,
+    roughness: 0.65,
+    bumpScale: 0.0004,
+  });
+  function oakBox(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+  ) {
+    const geometry = new RoundedBoxGeometry(w, h, d, 1, 0.002);
+    const { position, uv, normal } = geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const side = Math.abs(normal.getZ(i)) > 0.7;
+      const top = Math.abs(normal.getY(i)) > 0.7;
+      uv.setXY(
+        i,
+        side ? position.getX(i) : position.getZ(i) + z,
+        top ? position.getX(i) : position.getY(i) + y,
+      );
+    }
+    const panel = mesh(name, geometry, mat);
+    panel.position.set(x, y, z);
+  }
   const screen = new THREE.MeshPhysicalMaterial({
     color: 0x13181c,
     roughness: 0.41,
@@ -112,36 +142,49 @@ export function createBedroomDetails(
     slatEnd - slatStart,
     carbon,
   );
-  const colors = textureColors.map(
-    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.67 }),
-  );
-  const wood: THREE.BufferGeometry[][] = colors.map(() => []);
-  for (let z = slatStart + 0.014, i = 0; z < slatEnd - 0.018; z += 0.043, i++) {
-    wood[(i * 3 + Math.floor(i / 6)) % wood.length].push(
-      new THREE.BoxGeometry(0.022, slatHeight, 0.025).translate(
-        westFace + 0.03,
-        (slatTop + slatBottom) / 2,
-        z,
-      ),
-    );
-  }
-  wood.forEach((batch, i) => {
-    if (batch.length > 0) {
-      const joined = mergeGeometries(batch);
-      batch.forEach((g) => g.dispose());
-      if (joined) mesh(`дубовые рейки ${i + 1}`, joined, colors[i]);
-    }
+  // One draw for the whole timber screen, with a different cut and tint per slat.
+  const slats: THREE.BufferGeometry[] = [];
+  const material = new THREE.MeshStandardMaterial({
+    ...grain,
+    vertexColors: true,
+    bumpScale: 0.00045,
+    roughness: 0.7,
+    lightMap: tvLightMap(),
+    lightMapIntensity: 3.2,
   });
+  for (let z = slatStart + 0.014, i = 0; z < slatEnd - 0.018; z += 0.043, i++) {
+    const g = new RoundedBoxGeometry(0.022, slatHeight, 0.025, 1, 0.0018);
+    const { position, uv, normal } = g.attributes;
+    const tint = new THREE.Color(textureColors[(i * 3 + Math.floor(i / 6)) % textureColors.length]);
+    const rgb = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+    const chart = new THREE.BufferAttribute(new Float32Array(position.count * 2), 2);
+    for (let j = 0; j < position.count; j++) {
+      const y = position.getY(j) + (slatTop + slatBottom) / 2;
+      const across = Math.abs(normal.getZ(j)) > 0.7 ? position.getX(j) : position.getZ(j);
+      uv.setXY(j, y + i * 0.197, across + i * 0.071);
+      chart.setXY(j, 0.5 + (z + position.getZ(j) - tvZ) / wallChart.width, y / wallChart.height);
+      const shade = 0.73 + 0.27 * Math.max(0, normal.getX(j));
+      rgb.setXYZ(j, tint.r * shade, tint.g * shade, tint.b * shade);
+    }
+    g.setAttribute("color", rgb);
+    g.setAttribute("uv1", chart);
+    slats.push(g.translate(westFace + 0.03, (slatTop + slatBottom) / 2, z));
+  }
+  if (slats.length) {
+    const joined = mergeGeometries(slats);
+    if (joined) mesh("дубовые рейки", joined, material);
+    for (const g of slats) g.dispose();
+  }
   box("ТВ · рама", westFace + 0.071, 1.46, tvZ, 0.044, 0.73, 1.3, metal);
   box("ТВ · стекло экрана", westFace + 0.095, 1.46, tvZ, 0.007, 0.708, 1.278, screen);
   box(
     "ТВ · нижняя подсветка",
     westFace + 0.049,
-    1.09,
+    tvStrips.height[0],
     tvZ,
     0.013,
     0.012,
-    1.22,
+    tvStrips.length,
     quieter,
     undefined,
     false,
@@ -149,18 +192,27 @@ export function createBedroomDetails(
   box(
     "ТВ · верхняя подсветка",
     westFace + 0.049,
-    1.825,
+    tvStrips.height[1],
     tvZ,
     0.013,
     0.012,
-    1.22,
+    tvStrips.length,
     quieter,
     undefined,
     false,
   );
-  box("подвесная ТВ-тумба", westFace + 0.197, 0.53, tvZ, 0.307, 0.26, 1.55, consoleOak);
+  oakBox("подвесная ТВ-тумба", westFace + 0.197, 0.53, tvZ, 0.307, 0.26, 1.55, consoleOak);
   [-0.52, 0, 0.52].forEach((z, i) => {
-    box(`фасад тумбы ${i + 1}`, westFace + 0.356, 0.527, tvZ + z, 0.021, 0.226, 0.498, colors[i]);
+    oakBox(
+      `фасад тумбы ${i + 1}`,
+      westFace + 0.356,
+      0.527,
+      tvZ + z,
+      0.021,
+      0.226,
+      0.498,
+      consoleOak,
+    );
     box(`утопленная ручка ${i + 1}`, westFace + 0.368, 0.594, tvZ + z, 0.007, 0.016, 0.27, carbon);
   });
 
@@ -487,7 +539,5 @@ export function createBedroomDetails(
     lights.add(light);
   }
   point("F2-BED · рассеянный свет треков", 7.08, 2.15, 2.08, 0xffedda, 1.95, 4);
-  point("F2-BED · подсветка под ТВ", westFace + 0.38, 1.05, tvZ - 0.42, 0xffdfb8, 0.22, 1.05);
-  point("F2-BED · подсветка над ТВ", westFace + 0.36, 1.9, tvZ + 0.42, 0xffdfb8, 0.25, 1.08);
   return { group, lights };
 }
