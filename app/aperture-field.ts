@@ -200,6 +200,8 @@ export function bakeApertureField(
   full: boolean,
   sun: THREE.Vector3,
   walls: ApertureWall[],
+  // Reuse only within a fixed model, bounds and quality setting.
+  sky?: THREE.Data3DTexture,
 ) {
   const stories = new Map<
     number,
@@ -232,7 +234,8 @@ export function bakeApertureField(
         const y = p.y + ((row + 0.5) / rows - 0.5) * p.height;
         const z = p.z + p.nx * along - p.nz * 0.19;
         // Sky luminance rises toward the upper part of the window.
-        story.sky.push({ x, y, z, nx: p.nx, ny: 0, nz: p.nz, flux: flux * (0.8 + 0.4 * row) });
+        if (!sky)
+          story.sky.push({ x, y, z, nx: p.nx, ny: 0, nz: p.nz, flux: flux * (0.8 + 0.4 * row) });
 
         // A broad overcast component strikes a floor or wall even when
         // direct sun reaches a different part of the room. Estimate its first
@@ -273,8 +276,8 @@ export function bakeApertureField(
   const size = box.getSize(new THREE.Vector3());
   const step = full ? 0.235 : 0.32;
   const [w, h, d] = size.toArray().map((s) => Math.max(2, Math.min(128, Math.ceil(s / step))));
-  const diffuse = new Uint8Array(w * h * d * 4);
-  const reflected = new Uint8Array(diffuse.length);
+  const reflected = new Uint8Array(w * h * d * 4);
+  const diffuse = sky ? null : new Uint8Array(reflected.length);
   const levels = [...stories.values()].map((story) => ({
     ...story,
     rows: Array.from({ length: h }, (_, j) => ({
@@ -294,6 +297,7 @@ export function bakeApertureField(
       const x = box.min.x + (size.x * (i + 0.5)) / w;
       for (const story of levels)
         for (const [out, lamps] of story.fields) {
+          if (!out) continue;
           probes.length = 0;
           for (const lamp of lamps) {
             const probe = prepareProbe(story.wall, x, z, lamp, span);
@@ -331,10 +335,10 @@ export function bakeApertureField(
         for (let i = 0; i < w; i++) {
           const offset = ((k * h + j) * w + i) * 4;
           for (const out of [diffuse, reflected])
-            out[offset] = out[offset + 1] = out[offset + 2] = 128;
+            if (out) out[offset] = out[offset + 1] = out[offset + 2] = 128;
         }
   return {
-    volume: texture(diffuse, w, h, d),
+    volume: sky ?? texture(diffuse!, w, h, d),
     irradiance: texture(reflected, w, h, d),
     origin: box.min,
     scale: size.set(1 / size.x, 1 / size.y, 1 / size.z),

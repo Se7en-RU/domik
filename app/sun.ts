@@ -74,3 +74,19 @@ export function photoSize(aspect: number, edge: number) {
     Math.max(1, Math.round(edge * Math.min(1, 1 / aspect))),
   ];
 }
+
+// Fixed-size render buffers keep the GPU allocations stable on the last row.
+// The halo covers three 5×5 passes at steps 1, 2 and 4 (radius 14).
+export function traceLayout(width: number, height: number) {
+  const pad = 16;
+  const columns = Math.ceil(width / 1280),
+    rows = Math.ceil(height / 1280);
+  const strideX = Math.ceil(width / columns),
+    strideY = Math.ceil(height / rows);
+  const tiles = Array.from({ length: columns * rows }, (_, i) => {
+    const x = (i % columns) * strideX,
+      y = Math.floor(i / columns) * strideY;
+    return { x, y, width: Math.min(strideX, width - x), height: Math.min(strideY, height - y) };
+  });
+  return { tiles, pad, bufferWidth: strideX + 2 * pad, bufferHeight: strideY + 2 * pad };
+}

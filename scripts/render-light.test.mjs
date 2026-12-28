@@ -40,15 +40,28 @@ test("aperture field blocks skylight and diffuse bounce at masonry but carries b
       [solid[key].image.width, solid[key].image.height, solid[key].image.depth],
       [open[key].image.width, open[key].image.height, open[key].image.depth],
     );
-    solid[key].dispose();
+
     open[key].dispose();
   }
   // The apertures still fill the wall and ceiling under a backlit sky.
   const overcast = bakeApertureField([pane], bounds, false, new THREE.Vector3(0, 0.6, 0.8), [wall]);
   assert.ok(nearestAlpha(overcast, "irradiance", [0, 2.45, 0.8]) > 10);
   assert.equal(nearestAlpha(overcast, "irradiance", [0, 1.4, 2.4]), 0);
+  const reused = bakeApertureField(
+    [pane],
+    bounds,
+    false,
+    new THREE.Vector3(0, 0.6, 0.8),
+    [wall],
+    solid.volume,
+  );
+  assert.equal(reused.volume, solid.volume);
+  assert.deepEqual(reused.irradiance.image.data, overcast.irradiance.image.data);
+  reused.irradiance.dispose();
   overcast.volume.dispose();
   overcast.irradiance.dispose();
+  solid.volume.dispose();
+  solid.irradiance.dispose();
 });
 
 test("thin glazing retains the pane geometry, supplies reflection without depth writes and leaves sunlight unobstructed", () => {
@@ -70,7 +83,7 @@ test("thin glazing retains the pane geometry, supplies reflection without depth 
   pane.material.dispose();
 });
 
-import { lit, solarVector, times, photoSize } from "../app/sun.ts";
+import { lit, solarVector, times, photoSize, traceLayout } from "../app/sun.ts";
 test("sun moves from the east across the kitchen facade to the west", () => {
   for (const t of Object.keys(times))
     assert.ok(Math.abs(Math.hypot(...solarVector(t)) - 1) < 1e-10);
@@ -90,4 +103,26 @@ test("photo export keeps the current aspect and caps the long edge", () => {
   assert.deepEqual(photoSize(16 / 9, 3840), [3840, 2160]);
   assert.deepEqual(photoSize(9 / 16, 3840), [2160, 3840]);
   assert.deepEqual(photoSize(1, 1280), [1280, 1280]);
+});
+
+test("photo tiles cover every output pixel exactly once with a denoising margin", () => {
+  for (const [w, h] of [
+    [3840, 2160],
+    [2086, 3840],
+    [1280, 1280],
+    [1281, 719],
+    [111, 83],
+  ]) {
+    const { tiles, pad, bufferWidth, bufferHeight } = traceLayout(w, h);
+    assert.ok(pad >= 2 * (1 + 2 + 4));
+    let area = 0;
+    for (const [i, t] of tiles.entries()) {
+      assert.ok(t.width + 2 * pad <= bufferWidth && t.height + 2 * pad <= bufferHeight);
+      assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.width <= w && t.y + t.height <= h);
+      for (const other of tiles.slice(0, i))
+        assert.ok(other.x + other.width <= t.x || other.y + other.height <= t.y);
+      area += t.width * t.height;
+    }
+    assert.equal(area, w * h);
+  }
 });

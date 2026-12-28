@@ -254,7 +254,7 @@ function cabinetry(
 }
 
 function basin(parent: THREE.Group, w: number, h: number, d: number) {
-  const { put, tube } = workshop(parent);
+  const { put, box } = workshop(parent);
   const steel = new THREE.MeshPhysicalMaterial({
     color: 0xb8b8b2,
     roughness: 0.31,
@@ -302,7 +302,33 @@ function basin(parent: THREE.Group, w: number, h: number, d: number) {
     [0, h + 0.182, -d * 0.074],
     [0, h + 0.128, -d * 0.036],
   ].map((p) => new THREE.Vector3(...(p as [number, number, number])));
-  tube(steel, faucet, 0.014, false, 24);
+  const satin = new THREE.MeshPhysicalMaterial({
+    color: 0xc2c3bd,
+    metalness: 0.86,
+    roughness: 0.245,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.2,
+  });
+  put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(faucet), 36, 0.014, 16, false), satin);
+  // Machined collar, lever and aerator on the existing mixer.
+  const back = -d * 0.411,
+    tip = -d * 0.036;
+  put(new THREE.CylinderGeometry(0.02, 0.022, 0.052, 28), satin, 0, h + 0.046, back);
+  put(new THREE.CylinderGeometry(0.0205, 0.0205, 0.002, 28), drain, 0, h + 0.067, back);
+  const spindle = put(
+    new THREE.CylinderGeometry(0.013, 0.013, 0.028, 24),
+    satin,
+    0.025,
+    h + 0.045,
+    back,
+  );
+  spindle.rotation.z = Math.PI / 2;
+  const lever = box(satin, 0.04, h + 0.075, back + 0.01, 0.008, 0.077, 0.014, 0.003);
+  if (lever) lever.rotation.x = 0.28;
+  put(new THREE.CylinderGeometry(0.015, 0.016, 0.018, 24), satin, 0, h + 0.125, tip);
+  put(new THREE.CylinderGeometry(0.012, 0.012, 0.002, 24), drain, 0, h + 0.116, tip);
+  const rim = put(new THREE.TorusGeometry(0.026, 0.002, 6, 36), satin, 0, h - 0.108, 0.039);
+  rim.rotation.x = Math.PI / 2;
 }
 
 function cooktop(parent: THREE.Group, w: number, h: number, d: number) {
@@ -324,9 +350,12 @@ function cooktop(parent: THREE.Group, w: number, h: number, d: number) {
     [-w * 0.24, d * 0.16, 0.096],
     [w * 0.24, d * 0.16, 0.068],
   ]) {
-    const ring = put(new THREE.RingGeometry(r - 0.001, r + 0.001, 32), print, x, h + 0.0041, z);
+    const ring = put(new THREE.RingGeometry(r - 0.001, r + 0.001, 64), print, x, h + 0.0041, z);
     ring.rotation.x = -Math.PI / 2;
     ring.castShadow = false;
+    ring.material.polygonOffset = true;
+    ring.material.polygonOffsetFactor = -1;
+    ring.material.polygonOffsetUnits = -1;
   }
   for (const x of [-w * 0.23, -w * 0.14, 0, w * 0.11, w * 0.23]) {
     const key = put(new THREE.CircleGeometry(0.0045, 10), print, x, h + 0.0041, d * 0.39);

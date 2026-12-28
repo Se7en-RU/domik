@@ -5,6 +5,7 @@ export type Capture = (
   canvas: HTMLCanvasElement,
   edge: number,
   samples: number,
+  ev: number,
   signal: AbortSignal,
   progress: (value: number) => void,
 ) => Promise<void>;
@@ -13,6 +14,7 @@ export type PhotoScene = {
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   time: Time;
+  indoor: boolean;
   sun: THREE.Vector3;
   lamps: THREE.RectAreaLight[];
 };
@@ -28,20 +30,23 @@ export async function capture(
   draw: () => void,
   ...args: Parameters<Capture>
 ) {
-  const [canvas, edge, samples, signal, progress] = args;
+  const [canvas, edge, samples, ev, signal, progress] = args;
   const { camera, renderer } = source;
   const [w, h] = photoSize(camera.aspect, edge);
+  // Preserve the exposure-adjusted preview until the first tile arrives.
+  const seed = document.createElement("canvas");
+  seed.width = canvas.width;
+  seed.height = canvas.height;
+  seed.getContext("2d")?.drawImage(canvas, 0, 0);
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw Error("canvas");
-  ctx.drawImage(renderer.domElement, 0, 0, w, h);
+  ctx.drawImage(seed, 0, 0, w, h);
+  seed.width = seed.height = 0;
+  const exposure = renderer.toneMappingExposure;
   await nextFrame(signal);
-  if (samples) {
-    const { trace } = await import("./trace");
-    signal.throwIfAborted();
-    return trace(source, ctx, samples, signal, progress);
-  }
+
   // Render the actual post-processing chain in overlapping tiles. The border
   // supplies neighbouring depth samples to the AO and antialiasing passes.
   const size = renderer.getSize(new THREE.Vector2()),
@@ -50,6 +55,7 @@ export async function capture(
   const tile = 960,
     pad = 80;
   try {
+    renderer.toneMappingExposure = exposure * 2 ** ev;
     renderer.setPixelRatio(1);
     const side = tile + pad * 2;
     renderer.setSize(side, side, false);
@@ -64,16 +70,26 @@ export async function capture(
           th = Math.min(tile, h - y);
         ctx.drawImage(renderer.domElement, pad, pad, tw, th, x, y, tw, th);
         progress(
-          (Math.floor(y / tile) * Math.ceil(w / tile) + Math.floor(x / tile) + 1) /
+          ((samples ? 0.05 : 1) *
+            (Math.floor(y / tile) * Math.ceil(w / tile) + Math.floor(x / tile) + 1)) /
             (Math.ceil(w / tile) * Math.ceil(h / tile)),
         );
       }
   } finally {
+    renderer.toneMappingExposure = exposure;
     camera.aspect = aspect;
     camera.clearViewOffset();
     renderer.setPixelRatio(ratio);
     renderer.setSize(size.x, size.y, false);
     resize(size.x, size.y);
     draw();
+  }
+  if (samples) {
+    signal.throwIfAborted();
+    const { trace } = await import("./trace");
+    signal.throwIfAborted();
+    await trace(source, ctx, samples, exposure * 2 ** ev, signal, (value) =>
+      progress(0.05 + 0.95 * value),
+    );
   }
 }

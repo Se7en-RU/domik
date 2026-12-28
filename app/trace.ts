@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
-import { DenoiseMaterial, WebGLPathTracer } from "three-gpu-pathtracer";
+import { createPhotoFilter } from "./denoise";
+import { traceLayout } from "./sun";
+import { ShapedAreaLight, WebGLPathTracer } from "three-gpu-pathtracer";
 import { radiance } from "./daylight";
 import { nextFrame, type PhotoScene } from "./photo";
 import { finishOf, type ArchitecturalFinish } from "./realistic-materials";
@@ -41,6 +42,8 @@ function finishMap(kind: ArchitecturalFinish) {
 function snapshot(source: PhotoScene, env: THREE.DataTexture) {
   const scene = new THREE.Scene();
   scene.environment = env;
+  // Enclosed rooms receive the sky through a small solid angle of glazing.
+  scene.environmentIntensity = source.indoor ? 2.15 : 1;
   scene.background = source.scene.background instanceof THREE.Color ? source.scene.background : env;
   const maps = new Map<ArchitecturalFinish, THREE.DataTexture>();
   const cache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
@@ -86,9 +89,22 @@ function snapshot(source: PhotoScene, env: THREE.DataTexture) {
   source.scene.updateMatrixWorld(true);
   source.scene.traverseVisible((o) => {
     if (o instanceof THREE.DirectionalLight) {
-      const sun = new THREE.DirectionalLight(o.color, o.intensity);
-      sun.position.copy(source.sun);
-      scene.add(sun, sun.target);
+      if (!o.intensity) return;
+      // A distant disc gives a contact-hardening penumbra. Divide irradiance by
+      // projected solid angle to preserve the brightness of the directional key.
+      const distance = 4000,
+        radius = 0.006,
+        diameter = 2 * distance * radius;
+      const sun = new ShapedAreaLight(
+        o.color,
+        o.intensity / (Math.PI * radius * radius),
+        diameter,
+        diameter,
+      );
+      sun.isCircular = true;
+      sun.position.copy(o.target.position).addScaledVector(source.sun, distance);
+      sun.lookAt(o.target.position);
+      scene.add(sun);
     } else if (o instanceof THREE.RectAreaLight || o instanceof THREE.PointLight) {
       if (!o.intensity) return;
       const light = o.clone(false);
@@ -168,29 +184,31 @@ export async function trace(
   source: PhotoScene,
   ctx: CanvasRenderingContext2D,
   samples: number,
+  exposure: number,
   signal: AbortSignal,
   progress: (value: number) => void,
 ) {
   const { width: w, height: h } = ctx.canvas;
   const camera = source.camera.clone();
   const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: true });
-  const filter = new DenoiseMaterial({ sigma: 1.55, kSigma: 2, threshold: 0.16 });
-  const quad = new FullScreenQuad(filter);
+  // Keep the clean raster frame immutable while tiles overwrite the output.
+  const reference = document.createElement("canvas");
+  reference.width = w;
+  reference.height = h;
+  reference.getContext("2d", { alpha: false })!.drawImage(ctx.canvas, 0, 0);
+  let filter: ReturnType<typeof createPhotoFilter> | undefined;
   let tracer: WebGLPathTracer | undefined,
     model: ReturnType<typeof snapshot> | undefined,
     env: THREE.DataTexture | undefined;
   try {
     renderer.toneMapping = source.renderer.toneMapping;
-    renderer.toneMappingExposure = source.renderer.toneMappingExposure;
+    renderer.toneMappingExposure = exposure;
     const gl = renderer.getContext();
     let failed = false;
     renderer.debug.onShaderError = () => {
       failed = true;
     };
-    const nx = Math.ceil(w / 1280),
-      ny = Math.ceil(h / 1280),
-      tw = Math.ceil(w / nx),
-      th = Math.ceil(h / ny);
+    const { tiles, pad, bufferWidth: tw, bufferHeight: th } = traceLayout(w, h);
     renderer.setSize(tw, th, false);
     tracer = new WebGLPathTracer(renderer);
     tracer.renderDelay = tracer.fadeDuration = 0;
@@ -206,37 +224,51 @@ export async function trace(
     model = snapshot(source, env);
     await nextFrame(signal);
     tracer.setScene(model.scene, camera);
-    for (let y = 0; y < ny; y++)
-      for (let x = 0; x < nx; x++) {
-        camera.setViewOffset(w, h, x * tw, y * th, tw, th);
-        tracer.updateCamera();
-        let shown = 0,
-          last = performance.now();
-        while (shown < samples) {
-          await nextFrame(signal);
-          tracer.renderSample();
-          if (
-            failed ||
-            gl.isContextLost() ||
-            gl.getError() !== gl.NO_ERROR ||
-            performance.now() - last > 90000
-          )
-            throw Error("GPU");
-          const count = Math.floor(tracer.samples + 0.00001);
-          if (count <= shown) continue;
-          shown = count;
-          last = performance.now();
-          // Resolve only completed passes. The range filter preserves edges.
-          filter.map = tracer.target.texture;
-          quad.render(renderer);
-          if (failed || gl.isContextLost()) throw Error("GPU");
-          ctx.drawImage(renderer.domElement, x * tw, y * th);
-          progress((y * nx + x + count / samples) / (nx * ny));
-        }
+    filter = createPhotoFilter(renderer, reference, tw, th);
+    for (const [index, tile] of tiles.entries()) {
+      camera.setViewOffset(w, h, tile.x - pad, tile.y - pad, tw, th);
+      tracer.updateCamera();
+      filter.setTile(tile.x - pad, tile.y - pad);
+      let lastPreview = 0;
+      let shown = 0,
+        last = performance.now();
+      while (shown < samples) {
+        await nextFrame(signal);
+        tracer.renderSample();
+        if (
+          failed ||
+          gl.isContextLost() ||
+          gl.getError() !== gl.NO_ERROR ||
+          performance.now() - last > 90000
+        )
+          throw Error("GPU");
+        const count = Math.floor(tracer.samples + 0.00001);
+        if (count <= shown) continue;
+        shown = count;
+        last = performance.now();
+        progress((index + count / samples) / tiles.length);
+        // Avoid a full GPU readback per pass. Always resolve the first and final passes.
+        if (count > 1 && count < samples && (last - lastPreview < 650 || count % 4 !== 0)) continue;
+        lastPreview = last;
+        // Resolve only completed passes. The range filter preserves edges.
+        filter.resolve(tracer.target.texture, count);
+        if (failed || gl.isContextLost()) throw Error("GPU");
+        ctx.drawImage(
+          renderer.domElement,
+          pad,
+          pad,
+          tile.width,
+          tile.height,
+          tile.x,
+          tile.y,
+          tile.width,
+          tile.height,
+        );
       }
+    }
   } finally {
-    quad.dispose();
-    filter.dispose();
+    filter?.dispose();
+    reference.width = reference.height = 0;
     tracer?.dispose();
     model?.dispose();
     env?.dispose();

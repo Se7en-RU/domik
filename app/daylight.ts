@@ -159,23 +159,20 @@ export function radiance(sun: THREE.Vector3, time: Time, indoor = false) {
   return input;
 }
 function daylightEnvironment(
-  renderer: THREE.WebGLRenderer,
+  pmrem: THREE.PMREMGenerator,
   sun: THREE.Vector3,
   time: Time,
   indoor = false,
 ) {
-  if (!renderer.extensions.has("EXT_color_buffer_float")) return;
   const input = radiance(sun, time, indoor);
-  const pmrem = new THREE.PMREMGenerator(renderer);
   try {
     return pmrem.fromEquirectangular(input);
   } finally {
-    pmrem.dispose();
     input.dispose();
   }
 }
 
-/** A fixed daylight study, not a geographic/time-of-day simulation. */
+/** Illustrative lighting presets, with a single generator per renderer. */
 export function createDaylight(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
@@ -200,14 +197,28 @@ export function createDaylight(
   const direction = new THREE.Vector3(...solarVector(time));
   let environment: THREE.WebGLRenderTarget | undefined;
   let interior: THREE.WebGLRenderTarget | undefined;
+  const environments = new Map<
+    Time,
+    { outside: THREE.WebGLRenderTarget; inside?: THREE.WebGLRenderTarget }
+  >();
+  let generator: THREE.PMREMGenerator | undefined;
   function rebuild() {
-    environment?.dispose();
-    interior?.dispose();
+    if (!renderer.extensions.has("EXT_color_buffer_float")) return;
+    const cached = environments.get(time);
+    if (cached) {
+      environment = cached.outside;
+      interior = cached.inside;
+      return;
+    }
     environment = interior = undefined;
     try {
-      environment = daylightEnvironment(renderer, direction, time);
-      if (quality === "high") interior = daylightEnvironment(renderer, direction, time, true);
+      generator ??= new THREE.PMREMGenerator(renderer);
+      environment = daylightEnvironment(generator, direction, time);
+      if (quality === "high") interior = daylightEnvironment(generator, direction, time, true);
+      environments.set(time, { outside: environment, inside: interior });
     } catch (error) {
+      environment?.dispose();
+      environment = undefined;
       console.warn("Daylight environment not available", error);
     }
   }
@@ -340,8 +351,11 @@ export function createDaylight(
       scene.remove(sky, sun, sun.target, skyFill, ambient);
       scene.environment = prior.environment;
       scene.environmentIntensity = prior.environmentIntensity;
-      interior?.dispose();
-      environment?.dispose();
+      for (const entry of environments.values()) {
+        entry.outside.dispose();
+        entry.inside?.dispose();
+      }
+      generator?.dispose();
       clouds.dispose();
       skyGeometry.dispose();
       skyMaterial.dispose();

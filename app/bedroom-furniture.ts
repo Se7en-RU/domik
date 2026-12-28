@@ -20,7 +20,7 @@ function materialTexture(data: Uint8Array, size: number, colour = false) {
 }
 
 /** The fabric atlases are parameterised in metres, not fitted to each cushion. */
-function wovenFabric(knitted: boolean) {
+export function wovenFabric(knitted: boolean) {
   const size = 256;
   const detail = new Uint8Array(size * size * 4);
   const yarn = new Uint8Array(detail.length);
@@ -114,10 +114,9 @@ function meterUV(geo: THREE.BufferGeometry, w: number, h: number, d: number, off
   }
 }
 
-export function createBedroomFurniture(spec: Spec): THREE.Group {
+export function createBedroomFurniture(spec: Spec, linen = wovenFabric(false)): THREE.Group {
   const root = new THREE.Group();
   root.name = "Styled bedroom furniture";
-  const linen = wovenFabric(false);
   const knit = wovenFabric(true);
   const grain = nightstandOak();
   // A small local contact term keeps low upholstered edges grounded even where
@@ -285,6 +284,9 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     const sz = isDuvet ? 80 : isThrow ? 38 : 32;
     const geo = new THREE.BoxGeometry(w, h, d, sx, 7, sz);
     const p = geo.getAttribute("position");
+    // Only vertices along a box face boundary can have a duplicate on
+    // another UV island. Record those before rounding and draping.
+    const border: number[] = [];
     meterUV(geo, w, h, d, 0.017 * phase);
     const half = new THREE.Vector3(w / 2, h / 2, d / 2);
     const epsilon = 0.00001;
@@ -294,6 +296,11 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     const core = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
       vtx.fromBufferAttribute(p, i);
+      const boundaries =
+        Number(Math.abs(vtx.x) >= half.x - epsilon) +
+        Number(Math.abs(vtx.y) >= half.y - epsilon) +
+        Number(Math.abs(vtx.z) >= half.z - epsilon);
+      if (boundaries >= 2) border.push(i);
       core.set(
         THREE.MathUtils.clamp(vtx.x, -inner.x, inner.x),
         THREE.MathUtils.clamp(vtx.y, -inner.y, inner.y),
@@ -329,6 +336,8 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
             0.43 * bell((t - 0.84) / 0.085) -
             0.18 * bell((t - 0.52) / 0.051));
         vtx.z += 0.032 * Math.sin(6 * u + 1.4) + 0.009 * Math.sin(17 * u + 2 * v);
+        // Raised folded border with a compressed stitch line.
+        lift += top * (0.004 * bell((v - 0.95) / 0.033) - 0.003 * bell((v - 0.91) / 0.024));
         lift -= (0.025 + 0.011 * Math.sin(7 * u)) * THREE.MathUtils.smoothstep(v, 0.81, 1);
       } else if (isPillow) {
         const squish =
@@ -339,7 +348,13 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
           Math.pow(edge, 3) *
           (0.028 * Math.sin(17 * u + v * 8 + phase) + 0.022 * Math.sin(9 * v + 11 * u + phase));
         const seam = bell((edge - 0.9) / 0.06);
-        vtx.y *= squish + pinch - 0.078 * seam;
+        // Tension creases taper into the pillow from its sewn corners.
+        const inward = 1 - Math.abs(centerU * 2);
+        const crease =
+          bell(
+            (Math.abs(centerV * 2) - 0.69 + inward * 0.74 + 0.05 * Math.sin(phase + u * 5)) / 0.087,
+          ) * bell((inward - 0.15) / 0.21);
+        vtx.y *= squish + pinch - 0.095 * seam - 0.1 * crease;
         vtx.y += 0.003 * Math.sin(15 * u + 10 * v + phase) * edge ** 3;
         vtx.z += 0.011 * Math.sin(11 * u + phase * 4) * (2 * centerV) ** 4;
         lift =
@@ -367,7 +382,7 @@ export function createBedroomFurniture(spec: Spec): THREE.Group {
     const normals = geo.getAttribute("normal");
     const seams = new Map<string, { sum: THREE.Vector3; indices: number[] }>();
     const normal = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) {
+    for (const i of border) {
       const key = [p.getX(i), p.getY(i), p.getZ(i)]
         .map((value) => Math.round(value * 100000))
         .join("/");
