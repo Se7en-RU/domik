@@ -10,6 +10,9 @@ export function createOfficeReference(spec: typeof model) {
   const furniture = new THREE.Group();
   const finishes = new THREE.Group();
   const lights = new THREE.Group();
+  const furnitureLights = new THREE.Group();
+  lights.add(furnitureLights);
+  const taskLight = new THREE.SpotLight(0xffe3c2, 0.68, 0.78, 1.02, 0.8, 2);
   furniture.name = "Кабинет · мебель по референсу";
   finishes.name = "Кабинет · отделка и светильники";
   lights.name = "Кабинет · локальный свет";
@@ -22,7 +25,7 @@ export function createOfficeReference(spec: typeof model) {
   const desk = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-DESK");
   const chair = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-CHAIR");
   if (!room || !wall || !window || !wardrobe || !desk || !chair)
-    return { furniture, finishes, lights, replacedIds, accent };
+    return { furniture, finishes, lights, replacedIds, accent, furnitureLights };
 
   const paint = (color: number, roughness = 0.77, metalness = 0) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -58,6 +61,7 @@ export function createOfficeReference(spec: typeof model) {
     envMapIntensity: 0.67,
   });
   const ember = new THREE.MeshBasicMaterial({ color: 0xffc28a, toneMapped: false });
+  ember.userData.diffuser = true;
   const warmWhite = new THREE.MeshBasicMaterial({ color: 0xffe6c6, toneMapped: false });
   const screen = new THREE.MeshPhysicalMaterial({
     color: 0x17202b,
@@ -103,6 +107,7 @@ export function createOfficeReference(spec: typeof model) {
     mesh.castShadow =
       group === furniture && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial);
     mesh.receiveShadow = !mat.transparent;
+    if (mat === deskMat || mat === slat) configureHouseMaterial(mesh, OFFICE, "joinery");
     group.add(mesh);
     return mesh;
   }
@@ -314,20 +319,45 @@ export function createOfficeReference(spec: typeof model) {
   const keyZ = deskFront + 0.119;
   box(furniture, black, keyX + 0.047, dh + 0.003, keyZ + 0.006, 0.63, 0.006, 0.205);
   box(furniture, ivory, keyX, dh + 0.011, keyZ, 0.408, 0.014, 0.124, 0.006);
-  for (let row = 0; row < 5; row++)
-    for (let col = 0; col < 15; col++)
+  // Vary key widths inside the original keyboard footprint. Keep all keycaps
+  // in the existing opaque batch, including the space bar and modifiers.
+  for (let row = 0; row < 5; row++) {
+    const widths = [
+      [1.5, 1.5, 1, 6, 1, 1.5, 1, 1.5],
+      [2, ...Array(11).fill(1), 2],
+      [1.75, ...Array(11).fill(1), 2.25],
+      [1.5, ...Array(12).fill(1), 1.5],
+      [...Array(13).fill(1), 2],
+    ][row];
+    let offset = -7.5;
+    for (const units of widths) {
       box(
         furniture,
         matte,
-        keyX + (col - 7) * 0.024,
-        dh + 0.019,
-        keyZ + (row - 2) * 0.02,
-        0.0195,
-        0.004,
-        0.015,
+        keyX + (offset + units / 2) * 0.025,
+        dh + 0.02,
+        keyZ + (row - 2) * 0.022,
+        units * 0.025 - 0.003,
+        0.006,
+        0.019,
       );
+      offset += units;
+    }
+  }
   box(furniture, ivory, keyX + 0.294, dh + 0.019, keyZ + 0.003, 0.062, 0.025, 0.103, 0.012);
 
+  box(furniture, black, keyX + 0.294, dh + 0.03, keyZ + 0.029, 0.0018, 0.002, 0.042);
+  add(
+    furniture,
+    hardware,
+    new THREE.CylinderGeometry(0.008, 0.008, 0.006, 14),
+    keyX + 0.294,
+    dh + 0.029,
+    keyZ + 0.018,
+    0,
+    0,
+    Math.PI / 2,
+  );
   const pcX = dx + dw / 2 - 0.2;
   const pcZ = dz + 0.026;
   box(furniture, ivory, pcX, dh + 0.193, pcZ + 0.133, 0.228, 0.382, 0.042, 0.008);
@@ -377,6 +407,27 @@ export function createOfficeReference(spec: typeof model) {
     lampZ - 0.046,
   );
 
+  const head = v(lampX + 0.135, dh + 0.349, lampZ - 0.046);
+  add(
+    furniture,
+    ember,
+    new THREE.CylinderGeometry(0.048, 0.048, 0.002, 24),
+    head.x,
+    head.y - 0.001,
+    head.z,
+  );
+  add(
+    furniture,
+    hardware,
+    new THREE.TorusGeometry(0.051, 0.0018, 6, 32),
+    head.x,
+    head.y,
+    head.z,
+    Math.PI / 2,
+  );
+  taskLight.position.copy(head).y -= 0.007;
+  taskLight.target.position.set(head.x + 0.035, dh, head.z - 0.07);
+  furnitureLights.add(taskLight, taskLight.target);
   const [cx, cz] = chair.position;
   const [cw, ch, cd] = chair.size;
   const seatY = 0.457;
@@ -536,13 +587,13 @@ export function createOfficeReference(spec: typeof model) {
   function ambientAccent(x: number, y: number, z: number, intensity: number, reach: number) {
     const light = new THREE.PointLight(0xffc081, intensity, reach, 2);
     light.position.set(x, y, z);
-    lights.add(light);
+    furnitureLights.add(light);
   }
-  ambientAccent(xFront - 0.08, 1.26, wardrobe.position[1] - 0.65, 1.25, 0.95);
-  ambientAccent(xFront - 0.08, 2.12, wardrobe.position[1] + 0.52, 1.6, 1.02);
-  ambientAccent(dx, dh - 0.111, screenZ - 0.08, 1.55, 1.1);
+  ambientAccent(xFront + 0.025, 1.26, wardrobe.position[1] - 0.65, 0.22, 0.85);
+  ambientAccent(xFront + 0.025, 2.12, wardrobe.position[1] + 0.52, 0.26, 0.88);
+  ambientAccent(dx, dh - 0.111, screenZ - 0.12, 0.36, 0.68);
   const spot = new THREE.SpotLight(0xffdec5, 14, 3.1, Math.PI / 4, 0.82, 2);
-  spot.position.set(1.47, lampY - 0.1, 8.7);
+  spot.position.set(1.5, lampY - 0.1, 9.21);
   spot.target.position.set(1.3, 0.0, 8.76);
   lights.add(spot, spot.target);
 
@@ -557,5 +608,5 @@ export function createOfficeReference(spec: typeof model) {
       for (const geometry of geometries) geometry.dispose();
     }
   for (const item of [wardrobe, desk, chair]) replacedIds.add(item.id);
-  return { furniture, finishes, lights, replacedIds, accent };
+  return { furniture, finishes, lights, replacedIds, accent, furnitureLights };
 }

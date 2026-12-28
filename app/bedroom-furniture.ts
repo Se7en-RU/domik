@@ -58,7 +58,7 @@ export function wovenFabric(knitted: boolean) {
   return { map, bumpMap: packed, roughnessMap: packed };
 }
 
-function nightstandOak() {
+export function nightstandOak() {
   const size = 384;
   const tone = new Uint8Array(size * size * 4);
   const detail = new Uint8Array(tone.length);
@@ -114,11 +114,15 @@ function meterUV(geo: THREE.BufferGeometry, w: number, h: number, d: number, off
   }
 }
 
-export function createBedroomFurniture(spec: Spec, linen = wovenFabric(false)): THREE.Group {
+export function createBedroomFurniture(
+  spec: Spec,
+  linen = wovenFabric(false),
+  grain = nightstandOak(),
+): THREE.Group {
   const root = new THREE.Group();
   root.name = "Styled bedroom furniture";
   const knit = wovenFabric(true);
-  const grain = nightstandOak();
+
   // A small local contact term keeps low upholstered edges grounded even where
   // the room is lit by broad non-shadowed bounce. No lights or floor geometry move.
   const side = 64;
