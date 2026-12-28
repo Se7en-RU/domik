@@ -116,19 +116,20 @@ export function PhotoDialog({
   capture,
   canTrace,
   close,
-  quick,
+  previewFrame,
   save,
 }: {
   capture: Capture;
   canTrace: boolean;
   close: () => void;
-  quick: () => void;
+  previewFrame: (canvas: HTMLCanvasElement, ev: number) => void;
   save: (file: Blob, name: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     preview = useRef<HTMLCanvasElement>(null),
     job = useRef<AbortController | null>(null);
   const [edge, setEdge] = useState(1920),
+    [ev, setEv] = useState(0),
     [samples, setSamples] = useState(0),
     [progress, setProgress] = useState(0),
     [busy, setBusy] = useState(false),
@@ -142,6 +143,23 @@ export function PhotoDialog({
       el.close();
     };
   }, []);
+  useEffect(() => {
+    if (busy || ready) return;
+    const refresh = () => previewFrame(preview.current!, ev);
+    let frame = requestAnimationFrame(refresh);
+    // ResizeObserver first updates the scene camera, then the next frame draws it.
+    const resized = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(refresh);
+      });
+    };
+    window.addEventListener("resize", resized);
+    return () => {
+      window.removeEventListener("resize", resized);
+      cancelAnimationFrame(frame);
+    };
+  }, [busy, ready, ev, previewFrame]);
   async function start() {
     const controller = new AbortController();
     job.current = controller;
@@ -150,7 +168,7 @@ export function PhotoDialog({
     setReady(false);
     setProgress(0);
     try {
-      await capture(preview.current!, edge, samples, controller.signal, setProgress);
+      await capture(preview.current!, edge, samples, ev, controller.signal, setProgress);
       if (!controller.signal.aborted) setReady(true);
     } catch {
       if (!controller.signal.aborted)
@@ -212,7 +230,7 @@ export function PhotoDialog({
             <option value="0">Быстрый</option>
             {[8, 32, 128].map((n) => (
               <option key={n} value={n} disabled={!canTrace}>
-                Трассировка · {n} проходов
+                Трассировка + фильтр · {n} {n === 32 ? "прохода" : "проходов"}
               </option>
             ))}
           </select>
@@ -220,12 +238,32 @@ export function PhotoDialog({
       </div>
       <p>
         {!canTrace
-          ? "Для трассировки включите аппаратное ускорение и отключите срез стен."
+          ? "Доступен быстрый расчёт. Для трассировки нужны совместимый GPU и вид без среза стен."
           : samples
-            ? "До пяти отражений. Больше проходов уменьшают шум. Расчёт может занять несколько минут."
-            : "Текущий ракурс и освещение без панелей и подписей."}
+            ? "До пяти отражений. Для подавления шума используется чистый кадр из быстрого режима."
+            : "Проверьте яркость перед сохранением. Панели и подписи в кадр не попадут."}
       </p>
-      <canvas ref={preview} hidden={!ready && !busy} />
+      <canvas ref={preview} aria-label="Предпросмотр фото" />
+      <label className="photo-exposure">
+        Экспозиция
+        <input
+          type="range"
+          min="-2"
+          max="2"
+          step="0.5"
+          value={ev}
+          disabled={busy}
+          onChange={(e) => {
+            setEv(+e.target.value);
+            setReady(false);
+            setError("");
+          }}
+        />
+        <output>
+          {ev > 0 ? "+" : ""}
+          {ev.toLocaleString("ru-RU")} EV
+        </output>
+      </label>
       <div role="status">
         {busy ? (
           <>
@@ -242,8 +280,14 @@ export function PhotoDialog({
           <>
             <button
               onClick={() => {
-                quick();
-                close();
+                const canvas = document.createElement("canvas");
+                previewFrame(canvas, ev);
+                canvas.toBlob((b) => {
+                  if (b) {
+                    save(b, "house-view.png");
+                    close();
+                  } else setError("Ошибка сохранения PNG");
+                });
               }}
             >
               Быстрый снимок

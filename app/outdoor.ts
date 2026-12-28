@@ -358,12 +358,28 @@ export function createOutdoorGround(bounds: THREE.Box3, options: GroundOptions =
     }),
     dense ? 7600 : 1550,
   );
-  field.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <normal_fragment_begin>",
-      "#include <normal_fragment_begin>\nif (!gl_FrontFacing) normal = -normal;",
-    );
-  };
+  // Grass is outdoors even when viewed through a window. Supply diffuse
+  // skylight missing from the dim indoor environment, preserving grass detail.
+  const skylight = { value: new THREE.Color(0) };
+  ground.userData.skyIrradiance = skylight.value;
+  for (const mat of [base.material, field.material]) {
+    mat.customProgramCacheKey = () => (mat === field.material ? "grass-blades" : "grass-base");
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.lawnSky = skylight;
+      shader.fragmentShader =
+        "uniform vec3 lawnSky;\n" +
+        shader.fragmentShader.replace(
+          "#include <lights_fragment_end>",
+          `#include <lights_fragment_end>
+     reflectedLight.indirectDiffuse+=diffuseColor.rgb*lawnSky;`,
+        );
+      if (mat !== field.material) return;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <normal_fragment_begin>",
+        "#include <normal_fragment_begin>\nif (!gl_FrontFacing) normal = -normal;",
+      );
+    };
+  }
   field.name = "Near-field grass tufts";
   field.receiveShadow = true;
   const rng = random(1701);

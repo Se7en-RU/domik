@@ -22,7 +22,9 @@ export function createWindowLighting(
     RectAreaLightUniformsLib.init();
     uniformsReady = true;
   }
-  const bake = () => bakeApertureField([...byRoom.values()].flat(), bounds, full, sun, walls);
+  const panes = [...byRoom.values()].flat();
+  const bake = (sky?: THREE.Data3DTexture) =>
+    bakeApertureField(panes, bounds, full, sun, walls, sky);
   const field = bake();
   const { origin, scale } = field,
     volume = { value: field.volume },
@@ -32,10 +34,12 @@ export function createWindowLighting(
   const active = { value: false };
 
   // Bake one soft pool of light per room, clipped to its measured outline.
-  // A separate channel for each floor keeps rooms independent with a constant sampler count.
+  // Stack the storeys vertically. RG encodes a horizontal light vector,
+  // B the pool strength. Switching only changes B, with one sampler for both floors.
   const n = 256,
-    lampPixels = new Uint8Array(n * n * 2),
-    lampMap = new THREE.DataTexture(lampPixels, n, n, THREE.RGFormat);
+    lampPixels = new Uint8Array(n * n * 8),
+    lampMap = new THREE.DataTexture(lampPixels, n, 2 * n, THREE.RGBAFormat);
+  for (let i = 0; i < lampPixels.length; i += 4) lampPixels[i] = lampPixels[i + 1] = 128;
   lampMap.minFilter = lampMap.magFilter = THREE.LinearFilter;
   const masks = rooms.map((room) => {
     const xs = room.polygon.map((p) => p[0]),
@@ -53,13 +57,21 @@ export function createWindowLighting(
         const x = origin.x + (i + 0.5) / (n * scale.x);
         if (x < x0 || x > x1 || !pointInPolygon([x, z], room.polygon)) continue;
         const d = ((x - room.label[0]) / (x1 - x0)) ** 2 + ((z - room.label[1]) / (z1 - z0)) ** 2;
-        indices.push(2 * (j * n + i) + room.floor - 1);
+        const offset = 4 * ((j + (room.floor - 1) * n) * n + i);
+        const dx = room.label[0] - x,
+          dz = room.label[1] - z;
+        const inv = 127 / Math.sqrt(1.9 ** 2 + dx * dx + dz * dz);
+        lampPixels[offset] = Math.round(128 + dx * inv);
+        lampPixels[offset + 1] = Math.round(128 + dz * inv);
+        indices.push(offset + 2);
         values.push(Math.round(100 + 155 / (1 + 4 * d)));
       }
     }
     return { id: room.id, indices, values };
   });
-  let time: Lighting["time"] = "day";
+  // Five fixed presets share the same skylight. Keep each small bounce
+  // volume once per scene so returning to a preset needs no voxel traversal.
+  const bounces = new Map<Lighting["time"], THREE.Data3DTexture>([["day", field.irradiance]]);
   // Two floors share one RG map. Bake broad penumbrae under furniture
   // and narrow contacts at the base of walls, including off-screen objects.
   const size = full ? 768 : 512;
@@ -159,10 +171,21 @@ export function createWindowLighting(
           vec3 worldN=normal * mat3(viewMatrix);
           // Sample from the visible face of a partition, not inside its masonry.
           vec3 sampleCoord=coord+worldN*.095*fieldScale;
-          vec2 lamps=texture2D(lampMap,sampleCoord.xz).rg;
-          float lamp=worldP.y>${upper.toFixed(3)}-0.03?lamps.g:lamps.r;
-          vec3 warmth=vec3(1.,.693,.415)*lamp*(1.32+.68*worldN.y);
+          float level=step(${upper.toFixed(3)}-.03,worldP.y);
+          vec3 pool=texture2D(lampMap,vec2(sampleCoord.x,.5*(sampleCoord.z+level))).rgb;
+          vec2 horizontal=(pool.rg-128./255.)*2.;
+          vec3 toLamp=vec3(horizontal.x,sqrt(max(.01,1.-dot(horizontal,horizontal))),horizontal.y);
+          // Keep the broad wall bounce while letting the side facing a
+          // fixture catch more light than the underside of a shelf.
+          float facing=clamp(dot(worldN,toLamp),-1.,1.);
+          vec3 warmth=vec3(1.,.693,.415)*pool.b*(1.17+.46*facing+.40*worldN.y);
           reflectedLight.indirectDiffuse+=BRDF_Lambert(material.diffuseColor)*warmth;
+          // A broad ceiling reflection keeps polished hardware readable in a
+          // lit room even when the outdoor environment has faded to night.
+          vec3 toEye=normalize(cameraPosition-worldP);
+          float specY=clamp(dot(reflect(-toEye,worldN),toLamp),0.,1.);
+          float highlight=pow(specY,mix(18.,2.,material.roughness));
+          reflectedLight.indirectSpecular+=material.specularColor*warmth*(.014+.14*highlight);
           if(walkLight){
             vec4 field=texture(windowField,sampleCoord);
             vec4 bounce=texture(floorBounce,sampleCoord);
@@ -229,28 +252,25 @@ export function createWindowLighting(
   return {
     setLighting(settings: Lighting) {
       const t = times[settings.time];
-      if (time !== settings.time) {
-        time = settings.time;
-        const next = bake();
-        volume.value.dispose();
-        irradiance.value.dispose();
-        volume.value = next.volume;
-        irradiance.value = next.irradiance;
+      let bounce = bounces.get(settings.time);
+      if (!bounce) {
+        bounce = bake(volume.value).irradiance;
+        bounces.set(settings.time, bounce);
       }
+      irradiance.value = bounce;
       tint.set(0xffffff).lerp(new THREE.Color(t.horizon), 0.35).multiplyScalar(t.fill);
       bounceColor
         .set(0xffffff)
         .lerp(new THREE.Color(t.sun), 0.62)
         .multiplyScalar(0.45 * t.fill + (0.55 * t.power) / 5.9);
       for (const key of keys) key.intensity = key.userData.basePower * t.fill;
-      lampPixels.fill(0);
-      for (const m of masks)
-        if (lit(settings, m.id)) {
-          const power = settings.time === "day" || settings.time === "morning" ? 0.33 : 1;
-          m.indices.forEach((index, i) => {
-            lampPixels[index] = m.values[i] * power;
-          });
-        }
+      const power = settings.time === "day" || settings.time === "morning" ? 0.33 : 1;
+      for (const m of masks) {
+        const intensity = lit(settings, m.id) ? power : 0;
+        m.indices.forEach((index, i) => {
+          lampPixels[index] = m.values[i] * intensity;
+        });
+      }
       lampMap.needsUpdate = true;
     },
     attach,
@@ -270,7 +290,7 @@ export function createWindowLighting(
       keys.forEach((k) => k.dispose());
       contacts.dispose();
       lampMap.dispose();
-      irradiance.value.dispose();
+      for (const bounce of bounces.values()) bounce.dispose();
       volume.value.dispose();
     },
   };

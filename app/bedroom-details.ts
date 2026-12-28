@@ -2,13 +2,17 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
+import { wovenFabric } from "./bedroom-furniture";
 import { sconces } from "./bedroom-fixtures";
 import { upperHeightAt } from "../lib/model.mjs";
 
 type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
 const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as const;
 
-export function createBedroomDetails(spec: typeof originalSpec): {
+export function createBedroomDetails(
+  spec: typeof originalSpec,
+  linen = wovenFabric(false),
+): {
   group: THREE.Group;
   lights: THREE.Group;
 } {
@@ -173,12 +177,34 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     fabric: THREE.Material,
     phase = 0,
   ) {
-    const cols = 68,
-      rows = 9;
+    const cols = 68;
+    const height = top - bottom;
+    // Extra rows at the heading and hem define the doubled cloth edges.
+    const levels = [
+      0,
+      0.012,
+      0.018,
+      0.024,
+      0.09,
+      0.19,
+      0.32,
+      0.45,
+      0.59,
+      0.72,
+      0.83,
+      0.94,
+      1 - 0.046 / height,
+      1 - 0.039 / height,
+      1 - 0.032 / height,
+      1,
+    ];
+    const rows = levels.length - 1;
+    const uv: number[] = [],
+      colors: number[] = [];
     const positions: number[] = [];
     const indices: number[] = [];
     for (let j = 0; j <= rows; j++) {
-      const t = j / rows;
+      const t = levels[j];
       for (let i = 0; i <= cols; i++) {
         const u = i / cols;
         const wave =
@@ -188,10 +214,18 @@ export function createBedroomDetails(spec: typeof originalSpec): {
           0.56 * Math.sin(u * 11 + phase + t) +
           0.28 * Math.sin(u * 18 - t * 2);
         const fold = Math.sin(wave) + Math.sin(wave * 2 + 0.2) * 0.16;
+        const stitch = j === 2 || j === rows - 2;
+        const hem = j < 3 || j > rows - 2 || i === 0 || i === cols;
+        const shade = (stitch ? 0.78 : hem ? 0.9 : 1) * (0.94 + 0.06 * Math.sin(wave));
+        colors.push(shade, shade, shade);
+        uv.push(u * (end - start) * 1.32, (1 - t) * height);
         positions.push(
           THREE.MathUtils.lerp(start, end, u) + Math.sin(u * 15 + phase) * t * 0.012,
           THREE.MathUtils.lerp(top, bottom, t) + Math.sin(u * 25 + phase) * t * 0.024,
-          base + fold * amplitude * (0.65 + t * 0.37) + 0.012 * Math.sin(Math.PI * t),
+          base +
+            fold * amplitude * (0.65 + t * 0.37) +
+            0.012 * Math.sin(Math.PI * t) +
+            (hem ? 0.002 : 0),
         );
         if (j < rows && i < cols) {
           const a = j * (cols + 1) + i,
@@ -202,16 +236,26 @@ export function createBedroomDetails(spec: typeof originalSpec): {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return mesh(name, geo, fabric, undefined, !fabric.transparent);
   }
-  const olive = new THREE.MeshStandardMaterial({
+  const olive = new THREE.MeshPhysicalMaterial({
+    ...linen,
+    bumpScale: 0.00043,
+    vertexColors: true,
+    sheen: 0.22,
+    sheenColor: 0xaba993,
+    sheenRoughness: 0.91,
     color: 0x676650,
     roughness: 1,
     side: THREE.DoubleSide,
   });
   const sheer = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    map: linen.map,
     color: 0xf3eddf,
     roughness: 0.93,
     side: THREE.DoubleSide,

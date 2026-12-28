@@ -26,7 +26,7 @@ import { configureThinGlazing } from "./window-glazing";
 import { createAmbientOcclusion } from "./ambient-occlusion";
 import { configureHouseMaterial } from "./realistic-materials";
 import { createOutdoorGround } from "./outdoor";
-import { createBedroomFurniture } from "./bedroom-furniture";
+import { createBedroomFurniture, wovenFabric } from "./bedroom-furniture";
 import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
@@ -142,7 +142,7 @@ type SceneAPI = {
   referenceShot: (id: ReferenceView) => void;
   capture: Capture;
   canTrace: boolean;
-  screenshot: () => void;
+  preview: (canvas: HTMLCanvasElement, ev: number) => void;
   measure: () => void;
   clearMeasure: () => void;
 };
@@ -1272,8 +1272,9 @@ const Scene = React.memo(function Scene({
     floors[2].add(upperEnvelope);
     const interior = createInteriorScene(root, floors, spec);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
-    const bedroomFurniture = createBedroomFurniture(spec);
-    const bedroomDetails = createBedroomDetails(spec);
+    const linen = wovenFabric(false);
+    const bedroomFurniture = createBedroomFurniture(spec, linen);
+    const bedroomDetails = createBedroomDetails(spec, linen);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
     // Emitters are positioned from measured openings, never from the camera.
     const levelTwo = spec.parameters.groundHeight + spec.parameters.slabThickness;
@@ -1619,7 +1620,15 @@ const Scene = React.memo(function Scene({
               return lamp;
             });
           await capture(
-            { renderer, scene, camera, lamps, time: s.lighting.time, sun: daylight.direction },
+            {
+              renderer,
+              scene,
+              camera,
+              lamps,
+              indoor: s.view === "walk",
+              time: s.lighting.time,
+              sun: daylight.direction,
+            },
             (w, h) => shading?.resize(w, h),
             draw,
             ...args,
@@ -1644,9 +1653,21 @@ const Scene = React.memo(function Scene({
         queuedReferenceShot = id;
         requestFrame();
       },
-      screenshot: () => {
-        draw();
-        renderer.domElement.toBlob((b) => b && save(b, "house-view.png"), "image/png");
+      preview: (canvas, ev) => {
+        if (shooting) return;
+        const original = renderer.toneMappingExposure;
+        try {
+          // A viewport resize can leave the drawing buffer empty until the next frame.
+          renderer.toneMappingExposure = original * 2 ** ev;
+          draw();
+          const source = renderer.domElement;
+          canvas.width = source.width;
+          canvas.height = source.height;
+          canvas.getContext("2d", { alpha: false })?.drawImage(source, 0, 0);
+        } finally {
+          renderer.toneMappingExposure = original;
+          if (ev !== 0) draw();
+        }
       },
       measure: () => {
         resetMeasurement();
@@ -1842,6 +1863,14 @@ const Scene = React.memo(function Scene({
         illumination = s.lighting;
         daylight.setTime(illumination.time);
         horizonFog.color.set(times[illumination.time].horizon);
+        const sky = lawn.userData.skyIrradiance as THREE.Color;
+        sky
+          .set(0xa6c8ff)
+          .multiplyScalar(
+            { morning: 0.14, day: 0.075, sunset: 0.19, evening: 0.12, night: 0.032 }[
+              illumination.time
+            ],
+          );
         windowLighting.setLighting(illumination);
         for (const dim of dimmers) dim(illumination);
         lawn.traverse((o) => {
@@ -2806,7 +2835,7 @@ export default function Home() {
         <PhotoDialog
           close={() => setPhoto(false)}
           canTrace={api.current.canTrace && (!cut || view === "walk")}
-          quick={api.current.screenshot}
+          previewFrame={api.current.preview}
           capture={api.current.capture}
           save={save}
         />

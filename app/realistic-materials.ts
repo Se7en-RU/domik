@@ -125,18 +125,25 @@ const pattern: Record<ArchitecturalFinish, string> = {
     domikAlbedo = 1.0 + threads * 0.11 + nap * 0.12 + fuzz * 0.058;
     domikHeight = threads * 0.00052 + fuzz * 0.00033;
     domikRough = nap * 0.14 + threads * 0.11 + fuzz*.065;
- domikAlbedo+=.035*threads*nap;
+    // Fade the twill diagonal before it becomes subpixel.
+    float weave = dot(p,vec2(273.,-216.));
+    float twill = sin(6.283185*weave)*(1.-smoothstep(.16,.45,fwidth(weave)));
+    domikAlbedo+=.035*threads*nap+.021*twill;
+    domikHeight+=.00010*twill;
   `,
   joinery: /* glsl */ `
     vec2 p = domikSurface(vDomikWorld);
     float flow = domikFilteredNoise(vec2(p.x * 23.0, p.y * 1.6));
-    float path = p.x * 104.0 + flow * 1.8;
+    float sweep = domikFilteredNoise(vec2(p.x*5.,p.y*2.7));
+    float path = p.x * 104.0 + flow * 1.8 + (sweep-.5)*2.1;
+    float ringCoord = path*.32;
+    float late = smoothstep(.60,.97,sin(ringCoord*6.283185))*(1.-smoothstep(.14,.46,fwidth(ringCoord)));
     float grain = domikFilteredNoise(vec2(path, p.y * 2.0)) - 0.5;
     float pores = texture2D(uDomikMicro, vec2(p.x * 4.7 + flow * 0.05, p.y * 0.34)).b - 0.5;
     float rays = domikFilteredNoise(vec2(p.x * 14.0, p.y * 39.0)) - 0.5;
-    domikAlbedo = 1.0 + (flow - 0.5) * 0.21 + grain * 0.24 + pores * 0.11 + rays * 0.045;
+    domikAlbedo = 1.0 + (flow - 0.5) * 0.21 + grain * 0.24 + pores * 0.11 + rays * 0.045 - .065*late;
     domikHeight = grain * 0.00075 + pores * 0.00028;
-    domikRough = grain * 0.14 + pores * 0.22;
+    domikRough = grain * 0.14 + pores * 0.22 + .042*late;
     domikCoatRough = pores * 0.13;
   `,
   oak: /* glsl */ `
