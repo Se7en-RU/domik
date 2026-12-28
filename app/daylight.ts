@@ -1,3 +1,4 @@
+import { solarVector, times, type Time } from "./sun";
 import * as THREE from "three";
 
 export type DaylightQuality = "low" | "balanced" | "high";
@@ -14,7 +15,8 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   varying vec3 vDirection;
-  uniform vec3 uSun;
+  uniform float uGlow;
+ uniform vec3 uSun;
   uniform vec3 uZenith;
   uniform vec3 uHorizon;
   uniform vec3 uGround;
@@ -25,20 +27,20 @@ const fragmentShader = /* glsl */ `
     float towardSun = clamp(dot(ray, uSun), 0.0, 1.0);
     // Airlight gathers at long, near-horizontal sightlines; the near-sun haze is warmer.
     vec3 rgb = mix(uHorizon, uZenith, pow(elevation, 0.43));
-    rgb += vec3(0.27, 0.17, 0.075) * pow(towardSun, 13.0) * (1.0 - 0.4 * elevation);
-    rgb += vec3(1.0, 0.68, 0.31) * 0.6 * pow(towardSun, 160.0);
+    rgb += uGlow*vec3(0.27, 0.17, 0.075) * pow(towardSun, 13.0) * (1.0 - 0.4 * elevation);
+    rgb += uGlow*vec3(1.0, 0.68, 0.31) * 0.6 * pow(towardSun, 160.0);
     // One mip-filtered read of infinitely distant haze; never follows camera
     // position or appears as a plane stuck to the glazing.
     vec2 cloudUv = ray.xz * (0.29 / (elevation + 0.23)) + vec2(0.37, 0.23);
     float vapor = texture2D(uClouds, cloudUv).r;
     float cloud = smoothstep(0.43, 0.71, vapor) * smoothstep(0.005, 0.19, elevation);
     vec3 litVapor = mix(vec3(0.78, 0.85, 0.93), vec3(0.97, 0.91, 0.83), towardSun * 0.42);
-    rgb = mix(rgb, litVapor, cloud * 0.53);
+    rgb = mix(rgb, litVapor*uHorizon, cloud * (0.34+0.28*towardSun));
     vec3 below = mix(uHorizon * 0.82, uGround, smoothstep(0.0, 0.48, -ray.y));
     rgb = mix(below, rgb, smoothstep(-0.027, 0.025, ray.y));
     // Angular solar diameter is roughly half a degree.
     float disc = smoothstep(0.999982, 0.999990, towardSun);
-    rgb += vec3(5.0, 3.8, 2.3) * disc;
+    rgb += uGlow*vec3(5.0, 3.8, 2.3) * disc;
     gl_FragColor = vec4(rgb, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -90,17 +92,18 @@ function makeClouds() {
 // Low-frequency HDR radiance, not a second sun. A broad sky glow produces
 // area-sized reflections on glazing, satin paint and tile, while the actual
 // directional light remains the sole source of mapped outdoor shadows.
-function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, indoor = false) {
-  if (!renderer.extensions.has("EXT_color_buffer_float")) return undefined;
+export function radiance(sun: THREE.Vector3, time: Time, indoor = false) {
+  const t = times[time];
   const w = 256,
     h = 128;
   const data = new Uint16Array(w * h * 4);
   const position = new THREE.Vector3();
   const color = new THREE.Color();
-  const sky = new THREE.Color(0x71a1dc).multiplyScalar(1.42);
-  const horizon = new THREE.Color(0xe4f0ff).multiplyScalar(1.12);
-  const earth = new THREE.Color(0x9d8e74).multiplyScalar(0.61);
-  const aureole = new THREE.Color(0xffedcf).multiplyScalar(2.65);
+  const sky = new THREE.Color(t.sky).multiplyScalar(1.42);
+  const horizon = new THREE.Color(t.horizon).multiplyScalar(1.12);
+  const earth = new THREE.Color(0x9d8e74).multiplyScalar(0.61 * t.fill);
+  const indoorTint = new THREE.Color(1, 1, 1).lerp(horizon, 1 - t.fill);
+  const aureole = new THREE.Color(t.sun).multiplyScalar(2.65 * t.fill);
   for (let y = 0; y < h; y++) {
     const latitude = ((y + 0.5) / h - 0.5) * Math.PI;
     const elevation = Math.sin(latitude);
@@ -131,6 +134,7 @@ function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, 
         color.r += pane * 4.4;
         color.g += pane * 4.8;
         color.b += pane * 5.2;
+        color.multiply(indoorTint);
       } else if (elevation > 0) {
         color.copy(horizon).lerp(sky, Math.pow(elevation, 0.48));
         const glow = Math.pow(Math.max(0, position.dot(sun)), 17) * 0.72;
@@ -152,6 +156,16 @@ function daylightEnvironment(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, 
   input.mapping = THREE.EquirectangularReflectionMapping;
   input.minFilter = input.magFilter = THREE.LinearFilter;
   input.needsUpdate = true;
+  return input;
+}
+function daylightEnvironment(
+  renderer: THREE.WebGLRenderer,
+  sun: THREE.Vector3,
+  time: Time,
+  indoor = false,
+) {
+  if (!renderer.extensions.has("EXT_color_buffer_float")) return;
+  const input = radiance(sun, time, indoor);
   const pmrem = new THREE.PMREMGenerator(renderer);
   try {
     return pmrem.fromEquirectangular(input);
@@ -182,22 +196,28 @@ export function createDaylight(
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMappingExposure = 1.02;
 
-  // An oblique sun reaches the low-Z and west-facing windows; the opposite rooms
-  // retain cool skylight instead of receiving equally bright direct light.
-  const direction = new THREE.Vector3(-0.49, 0.46, -1.0).normalize();
+  let time: Time = "day";
+  const direction = new THREE.Vector3(...solarVector(time));
   let environment: THREE.WebGLRenderTarget | undefined;
   let interior: THREE.WebGLRenderTarget | undefined;
-  try {
-    environment = daylightEnvironment(renderer, direction);
-    if (quality === "high") interior = daylightEnvironment(renderer, direction, true);
-  } catch (error) {
-    console.warn("Daylight environment not available", error);
+  function rebuild() {
+    environment?.dispose();
+    interior?.dispose();
+    environment = interior = undefined;
+    try {
+      environment = daylightEnvironment(renderer, direction, time);
+      if (quality === "high") interior = daylightEnvironment(renderer, direction, time, true);
+    } catch (error) {
+      console.warn("Daylight environment not available", error);
+    }
   }
+  rebuild();
   const clouds = makeClouds();
   const skyGeometry = new THREE.SphereGeometry(1, 32, 16);
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: direction },
+      uGlow: { value: 1 },
       uZenith: { value: new THREE.Color(0x427fc0) },
       uHorizon: { value: new THREE.Color(0xd3e5ef) },
       uGround: { value: new THREE.Color(0x8d9688) },
@@ -276,9 +296,26 @@ export function createDaylight(
   return {
     sun,
     direction,
+    setTime(next: Time) {
+      if (next === time) return;
+      time = next;
+      const t = times[time],
+        u = skyMaterial.uniforms;
+      direction.set(...solarVector(time));
+      u.uGlow.value = t.power / 5.9;
+      u.uZenith.value.set(t.sky);
+      u.uHorizon.value.set(t.horizon);
+      u.uGround.value.set(0x8d9688).multiplyScalar(t.fill);
+      sun.position.copy(target).addScaledVector(direction, extent + 12);
+      sun.color.set(t.sun);
+      skyFill.color.set(0xe0edff).lerp(new THREE.Color(t.horizon), 0.45);
+      fitted = undefined;
+      rebuild();
+    },
     setView(plan: boolean, inside: boolean, studio = false) {
       fitSun(inside);
-      sun.intensity = inside ? 5.9 : 3.05;
+      const t = times[time];
+      sun.intensity = t.power * (inside ? 1 : 0.52);
       sky.visible = !plan && !studio;
       // The global environment supplies material response, not unshadowed
       // full-intensity skylight through roofs. Windows light enclosed rooms.
@@ -291,7 +328,9 @@ export function createDaylight(
       scene.environmentIntensity =
         plan || !environment ? prior.environmentIntensity : lit ? 0.29 : inside ? 0.15 : 0.55;
       skyFill.intensity = !environment || plan ? (inside ? 0.7 : 0.84) : inside ? 0.18 : 0.53;
-      ambient.intensity = inside ? 0.058 : 0.095;
+      skyFill.intensity *= t.fill;
+      ambient.intensity = (inside ? 0.058 : 0.095) * Math.sqrt(t.fill);
+      scene.environmentIntensity *= 0.2 + 0.8 * t.fill;
     },
     invalidateShadows() {
       sun.shadow.needsUpdate = true;

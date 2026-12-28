@@ -66,7 +66,8 @@ const green = new THREE.Color();
 function lawnTint(x: number, z: number, out: THREE.Color) {
   const broad = noise(x * 0.09 + 73, z * 0.09 + 37);
   const small = noise(x * 0.42 + 17, z * 0.42 + 53);
-  const mottling = broad * 0.62 + small * 0.38;
+  const swath = noise(0.38 * x + 0.15 * z, 0.09 * z + 0.05 * x);
+  const mottling = broad * 0.53 + small * 0.3 + swath * 0.17;
   const dryness = Math.max(0, noise(x * 0.21 + 103, z * 0.21 + 97) - 0.56) * 1.16;
   return out.copy(dark).lerp(light, mottling).lerp(dry, dryness);
 }
@@ -111,12 +112,12 @@ function backdropHeight(x: number, z: number) {
   const falloff = THREE.MathUtils.smoothstep(distance, 18, 64);
   const rise = noise(x * 0.022 + 44, z * 0.024 + 31);
   const roll = noise(x * 0.045 + 25, z * 0.039 + 81);
-  return falloff * (0.25 + 2.8 * rise + 0.75 * roll);
+  return falloff * (0.25 + 4.1 * rise + 1.15 * roll);
 }
 
 // Generic scenery only: a distant, broken tree line gives glazing a useful
 // daylight backdrop without implying a surveyed landscape or filling the yard.
-function distantTrees(dense: boolean) {
+function distantTrees(dense: boolean, shade: (x: number, z: number, radius: number) => void) {
   const rand = random(10139);
   // A fixed, mipmapped cluster of twigs and leaves shared by every crown.
   // These planes face the property and stay still when the camera turns.
@@ -197,13 +198,13 @@ function distantTrees(dense: boolean) {
       alphaTest: 0.27,
       alphaToCoverage: true,
     }),
-    dense ? 660 : 510,
+    dense ? 990 : 735,
   );
   foliage.name = "Distant foliage silhouettes";
   const stems = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.045, 0.105, 1, 5),
     new THREE.MeshBasicMaterial({ color: "#726650", fog: true }),
-    dense ? 110 : 85,
+    dense ? 178 : 135,
   );
   stems.name = "Distant tree silhouettes";
   const group = new THREE.Group();
@@ -220,8 +221,8 @@ function distantTrees(dense: boolean) {
   // behind it at a different parallax depth. Both belts share the original
   // instanced draw calls and caps. The far layer inherits the scene's haze.
   for (const [layer, sectors, inner, outer] of [
-    [0, 17, 25, 40],
-    [1, 21, 49, 70],
+    [0, 24, 23, 36],
+    [1, 46, 39, 61],
   ]) {
     for (let sector = 0; sector < sectors; sector++) {
       const theta = ((sector + rand() * 0.62) * Math.PI * 2) / sectors;
@@ -230,14 +231,15 @@ function distantTrees(dense: boolean) {
       const distance = THREE.MathUtils.lerp(inner, outer, rand());
       const groupX = Math.cos(theta) * distance;
       const groupZ = Math.sin(theta) * distance;
-      const count = (dense ? 2 : 1) + Math.floor(rand() * 2);
+      const count = (dense || layer === 1 ? 2 : 1) + Math.floor(rand() * 2);
       const sprays = layer === 0 ? 6 : 5;
       for (let i = 0; i < count && trees < stems.count && crowns + sprays <= foliage.count; i++) {
         const x = groupX + (rand() - 0.5) * 9;
         const z = groupZ + (rand() - 0.5) * 9;
         const foot = backdropHeight(x, z) - 0.07;
         const height = layer === 0 ? 3.2 + rand() * 4.7 : 4.1 + rand() * 5.3;
-        const radius = height * (0.21 + rand() * 0.11);
+        const radius = height * (0.23 + rand() * 0.13);
+        shade(x, z, radius);
         const heading = Math.atan2(x, z);
         matrix.position.set(x, foot + height * 0.38, z);
         matrix.scale.set(1, height * 0.76, 1);
@@ -261,7 +263,10 @@ function distantTrees(dense: boolean) {
           matrix.rotation.set(0, heading + (rand() - 0.5) * 0.43, (rand() - 0.5) * 0.62, "YXZ");
           matrix.updateMatrix();
           foliage.setMatrixAt(crowns, matrix.matrix);
-          foliage.setColorAt(crowns++, hue.clone().multiplyScalar(0.82 + rand() * 0.35));
+          foliage.setColorAt(
+            crowns++,
+            hue.clone().multiplyScalar((limb === 0 ? 1.12 : 0.74) + rand() * 0.24),
+          );
         }
       }
     }
@@ -315,7 +320,31 @@ export function createOutdoorGround(bounds: THREE.Box3, options: GroundOptions =
   );
   base.name = "Shadow-receiving ground";
   base.receiveShadow = true;
-  ground.add(base, distantTrees(dense));
+  // Bake canopy occlusion into the existing terrain grid. The distant
+  // trees lie beyond the house shadow camera, so no extra shadow pass is needed.
+  const step = extent / segments;
+  const trees = distantTrees(dense, (x, z, radius) => {
+    const r = Math.max(step * 1.35, radius * 1.85);
+    const cx = (x + extent / 2) / step,
+      cz = (z + extent / 2) / step;
+    for (
+      let j = Math.max(0, Math.ceil(cz - r / step));
+      j <= Math.min(segments, cz + r / step);
+      j++
+    ) {
+      for (
+        let i = Math.max(0, Math.ceil(cx - r / step));
+        i <= Math.min(segments, cx + r / step);
+        i++
+      ) {
+        const idx = j * (segments + 1) + i;
+        const d = Math.hypot(coords.getX(idx) - x, coords.getZ(idx) - z);
+        const shade = 1 - 0.56 * (1 - THREE.MathUtils.smoothstep(d, 0, r));
+        for (let k = 0; k < 3; k++) colors[idx * 3 + k] *= shade;
+      }
+    }
+  });
+  ground.add(base, trees);
 
   // The actual lot outline isn't known. Detail only the nearby grass, and keep
   // blades out of the known structure bounds without inventing borders, paths or planting.

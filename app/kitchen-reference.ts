@@ -41,7 +41,13 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
   const runId = run.name;
   furnitureLayer.add(lights);
 
-  const lacquer = finish(blue, 0.76);
+  const lacquer = new THREE.MeshPhysicalMaterial({
+    color: blue,
+    roughness: 0.58,
+    clearcoat: 0.19,
+    clearcoatRoughness: 0.36,
+  });
+  const edge = finish(0x4f5656, 0.32, 0.71);
   const carcass = finish(0x465b6a, 0.85);
   const wood = finish(oak, 0.56);
   const fabric = finish(cloth, 0.9);
@@ -254,6 +260,19 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
     const pitch = width / count;
     for (let i = 0; i < count; i++) {
       const x = (i - (count - 1) / 2) * pitch;
+      // Recessed edge pull along the underside of each upper cabinet.
+      if (height > 0.24 && pitch > 0.2)
+        box(
+          group,
+          edge,
+          x,
+          base + gap / 2 + 0.006,
+          depth / 2 - 0.0005,
+          Math.min(0.19, pitch * 0.45),
+          0.012,
+          0.009,
+          0.002,
+        );
       box(
         group,
         color,

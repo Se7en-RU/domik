@@ -40,12 +40,13 @@ import {
 import { applyAsBuiltWindows } from "./as-built-windows.mjs";
 import { createAsBuiltBoiler } from "./as-built-boiler.mjs";
 import { TechnicalPlan } from "./technical-plan";
-import { DesignPanel } from "./design-panel";
+import { PhotoDialog, LightPanel } from "./exposure";
+import { capture, type Capture } from "./photo";
+import { lit, times, type Lighting } from "./sun";
 import {
   DESIGN_STORAGE_KEY,
   EMPTY_DESIGN,
   parseInteriorDesign,
-  serializeInteriorDesign,
   type InteriorDesign,
 } from "./interior-design";
 import {
@@ -65,7 +66,6 @@ import {
   Box,
   Layers3,
   ChevronRight,
-  RotateCcw,
   Maximize,
   Download,
   DoorClosed,
@@ -84,7 +84,6 @@ import {
   Scissors,
   Footprints,
   Scan,
-  Paintbrush,
   Zap,
   Sun,
   Trees,
@@ -141,6 +140,8 @@ type SceneAPI = {
   floor: (floor: Floor) => void;
   bedroomShot: (shot: BedroomShot) => void;
   referenceShot: (id: ReferenceView) => void;
+  capture: Capture;
+  canTrace: boolean;
   screenshot: () => void;
   measure: () => void;
   clearMeasure: () => void;
@@ -900,7 +901,7 @@ const Scene = React.memo(function Scene({
   split,
   ceilings,
   furniture,
-  showOriginal,
+  lighting,
   equipment,
   electrical,
   cut,
@@ -923,7 +924,7 @@ const Scene = React.memo(function Scene({
   split: boolean;
   ceilings: boolean;
   furniture: boolean;
-  showOriginal: boolean;
+  lighting: Lighting;
   equipment: boolean;
   electrical: boolean;
   cut: boolean;
@@ -952,7 +953,7 @@ const Scene = React.memo(function Scene({
     split,
     ceilings,
     furniture,
-    showOriginal,
+    lighting,
     equipment,
     electrical,
     cut,
@@ -1073,7 +1074,7 @@ const Scene = React.memo(function Scene({
       modelBounds,
       fullLighting ? "high" : "balanced",
     );
-    const horizonFog = new THREE.Fog(0xc3d0da, 36, 82);
+    const horizonFog = new THREE.Fog(0xc3d0da, 35, 91);
     const lawn = createOutdoorGround(modelBounds, { dense: fullLighting });
     scene.add(lawn);
     const backdrop = new THREE.Color(0xe4e9e6);
@@ -1322,6 +1323,8 @@ const Scene = React.memo(function Scene({
       fullLighting,
       daylight.direction,
       lightWalls,
+      spec.rooms,
+      levelTwo,
     );
     let queuedBedroomShot: BedroomShot | undefined;
     let queuedReferenceShot: ReferenceView | undefined;
@@ -1580,7 +1583,54 @@ const Scene = React.memo(function Scene({
       } else frameRooms([room]);
     };
     state.current = { home, resetMeasurement, requestFrame };
-    const api = {
+    let shooting = false;
+    const api: SceneAPI = {
+      canTrace:
+        !softwareRenderer &&
+        renderer.extensions.has("EXT_color_buffer_float") &&
+        renderer.capabilities.maxTextures >= 16,
+      capture: async (...args) => {
+        if (shooting) throw Error("busy");
+        shooting = true;
+        try {
+          const s = latest.current;
+          const lamps = spec.rooms
+            .filter(
+              (r) =>
+                (s.view === "walk" || s.floor === "all" || String(r.floor) === s.floor) &&
+                lit(s.lighting, r.id),
+            )
+            .map((r) => {
+              const lamp = new THREE.RectAreaLight(
+                0xffdaae,
+                times[s.lighting.time].fill > 0.65 ? 3 : 12,
+                0.65,
+                0.65,
+              );
+              lamp.position.set(
+                r.label[0],
+                floors[r.floor as 1 | 2].position.y +
+                  roomFloorOffset(r, spec) +
+                  roomHeight(r, spec) -
+                  0.12,
+                r.label[1],
+              );
+              lamp.rotation.x = -Math.PI / 2;
+              return lamp;
+            });
+          await capture(
+            { renderer, scene, camera, lamps, time: s.lighting.time, sun: daylight.direction },
+            (w, h) => shading?.resize(w, h),
+            draw,
+            ...args,
+          );
+        } finally {
+          shooting = false;
+          resize();
+          needsDraw = true;
+          requestFrame();
+        }
+      },
       home,
       focus,
       floor: (level: Floor) => {
@@ -1609,6 +1659,7 @@ const Scene = React.memo(function Scene({
     let width = 0,
       height = 0;
     const resize = () => {
+      if (shooting) return;
       const w = el.clientWidth,
         h = el.clientHeight;
       if (!w || !h || (width === w && height === h)) return;
@@ -1644,7 +1695,51 @@ const Scene = React.memo(function Scene({
     const ro = new ResizeObserver(resize);
     ro.observe(el);
     resize();
+    const dimmers: ((setting: Lighting) => void)[] = [];
+    function fixtures(parent: THREE.Object3D, id: string) {
+      const seen = new Set<THREE.Material>();
+      parent.traverse((o) => {
+        if (o instanceof THREE.Light) {
+          const power = o.intensity;
+          dimmers.push((setting) => {
+            o.intensity = lit(setting, id) ? power : 0;
+          });
+        }
+        if (!(o instanceof THREE.Mesh)) return;
+        const m = o.material;
+        if (seen.has(m)) return;
+        seen.add(m);
+        if (m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() !== 0) {
+          const base = m.emissiveIntensity;
+          dimmers.push((setting) => {
+            m.emissiveIntensity =
+              base * (m.transparent ? times[setting.time].fill : lit(setting, id) ? 1 : 0);
+          });
+        } else if (m instanceof THREE.MeshBasicMaterial && m.color.r > 0.9 && m.color.g > 0.55) {
+          const color = m.color.clone();
+          dimmers.push((setting) => {
+            m.color.copy(color).multiplyScalar(lit(setting, id) ? 1 : 0.12);
+          });
+        }
+      });
+    }
+    fixtures(bedroomDetails.lights, BEDROOM);
+    fixtures(office.lights, "F1-OFFICE");
+    fixtures(kitchenLights, "F1-KITCHEN");
+    fixtures(bedroomDetails.group, BEDROOM);
+    fixtures(garage.fixtures, spec.garage.roomId);
+    fixtures(office.furniture, "F1-OFFICE");
+    root.traverse((o) => {
+      if (
+        o instanceof THREE.Mesh &&
+        o.userData.roomId === "F1-KITCHEN" &&
+        o.material.emissiveIntensity > 1
+      )
+        fixtures(o, "F1-KITCHEN");
+    });
+    let illumination: Lighting | undefined;
     function renderFrame(preload: boolean) {
+      if (shooting) return;
       const s = latest.current;
       const isWalk = preload || s.view === "walk";
       const floor = isWalk ? "all" : s.floor;
@@ -1669,7 +1764,15 @@ const Scene = React.memo(function Scene({
         else overviewBounds.min.y -= 4.8;
         visibleMeshes = [];
         root.traverse((o) => {
-          if (o instanceof THREE.Mesh) visibleMeshes.push(o);
+          if (o instanceof THREE.Mesh) {
+            // Local transforms are fixed once finishes have been applied. Moving
+            // parents (door hinges and storeys) still propagate world matrices.
+            if (o.matrixAutoUpdate) {
+              o.updateMatrix();
+              o.matrixAutoUpdate = false;
+            }
+            visibleMeshes.push(o);
+          }
         });
         needsAppearance = true;
       }
@@ -1735,16 +1838,30 @@ const Scene = React.memo(function Scene({
         }
         controls.update();
       }
+      if (illumination !== s.lighting) {
+        illumination = s.lighting;
+        daylight.setTime(illumination.time);
+        horizonFog.color.set(times[illumination.time].horizon);
+        windowLighting.setLighting(illumination);
+        for (const dim of dimmers) dim(illumination);
+        lawn.traverse((o) => {
+          if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshBasicMaterial) {
+            const mat = o.material;
+            mat.userData.base ??= mat.color.clone();
+            mat.color.copy(mat.userData.base).multiplyScalar(times[s.lighting.time].fill);
+          }
+        });
+        needsDraw = true;
+      }
       daylight.setView(isPlan, isWalk, studio);
       // The display-only closures don't appear in plans, exposed 3D views,
       // elevations, colliders, measurement surfaces or the model export.
       upperEnvelope.visible = isWalk && s.ceilings;
       windowLighting.setWalking(isWalk);
-      bedroomDetails.lights.visible =
-        (isWalk || (!isPlan && floor !== "1" && !split)) && s.showOriginal;
-      referenceSurfaces.setSconces(bedroomDetails.lights.visible);
-      kitchenLights.visible = isWalk && s.showOriginal;
-      office.lights.visible = isWalk;
+      // Keep light counts stable across switches to reuse compiled PBR programs.
+      bedroomDetails.lights.visible = isWalk || (!isPlan && floor !== "1" && !split);
+      referenceSurfaces.setSconces(bedroomDetails.lights.visible && lit(s.lighting, BEDROOM));
+      kitchenLights.visible = office.lights.visible = isWalk;
       for (const light of garageLights) light.visible = isWalk;
       const previous = lastVisibility;
       if (previous?.deepShadows !== s.deepShadows || previous.landscape !== s.landscape)
@@ -1754,7 +1871,6 @@ const Scene = React.memo(function Scene({
         needsAppearance ||
         !previous ||
         previous.furniture !== s.furniture ||
-        previous.showOriginal !== s.showOriginal ||
         previous.equipment !== s.equipment ||
         previous.ceilings !== s.ceilings ||
         previous.windows !== s.windows;
@@ -1773,12 +1889,11 @@ const Scene = React.memo(function Scene({
           (id, surface) => !s.design.rooms[id]?.[surface] && (surface !== "ceiling" || s.ceilings),
         );
         const customBedroomFurniture = !!s.design.rooms[BEDROOM]?.furniture.length;
-        bedroomFurniture.visible = s.furniture && s.showOriginal && !customBedroomFurniture;
-        office.furniture.visible =
-          s.furniture && s.showOriginal && !s.design.rooms["F1-OFFICE"]?.furniture.length;
+        bedroomFurniture.visible = s.furniture && !customBedroomFurniture;
+        office.furniture.visible = s.furniture && !s.design.rooms["F1-OFFICE"]?.furniture.length;
         office.finishes.visible = isWalk;
         garage.furniture.visible =
-          s.furniture && s.showOriginal && !s.design.rooms[spec.garage.roomId]?.furniture.length;
+          s.furniture && !s.design.rooms[spec.garage.roomId]?.furniture.length;
         garage.fixtures.visible = !isPlan;
         garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
@@ -1800,13 +1915,11 @@ const Scene = React.memo(function Scene({
             (k === "stair-wall-plaster"
               ? isWalk || (floor === "all" && !split && !s.cut)
               : k === "furniture"
-                ? s.furniture &&
-                  !obsolete &&
-                  (s.showOriginal || o.userData.designFurniture === true)
+                ? s.furniture && !obsolete
                 : k === "bedroom-ceiling-fixture" || k === "garage-fixture"
                   ? s.ceilings
                   : k === "bedroom-decoration" || k === "reference-decoration"
-                    ? s.furniture && s.showOriginal
+                    ? s.furniture
                     : k === "equipment" || k === "observed-equipment"
                       ? s.equipment
                       : (showElectrical ??
@@ -2037,7 +2150,7 @@ const Scene = React.memo(function Scene({
   );
 });
 export default function Home() {
-  const [spec, setSpec] = useState(originalSpec),
+  const spec = originalSpec,
     [floor, setFloor] = useState<Floor>("1"),
     [view, setView] = useState<View>("orbit"),
     [split, setSplit] = useState(true),
@@ -2054,12 +2167,13 @@ export default function Home() {
     [selected, setSelected] = useState(""),
     [side, setSide] = useState(() => !matchMedia("(max-width: 760px)").matches),
     [info, setInfo] = useState(false),
-    [settings, setSettings] = useState(false),
+    [photo, setPhoto] = useState(false),
+    [lighting, setLighting] = useState<Lighting>({ time: "day", switches: {} }),
     [exporting, setExporting] = useState(false),
     [measure, setMeasure] = useState(""),
     [error, setError] = useState(""),
     [toast, setToast] = useState("");
-  const [design, setDesign] = useState<InteriorDesign>(() => {
+  const [design] = useState<InteriorDesign>(() => {
     try {
       return parseInteriorDesign(
         localStorage.getItem(DESIGN_STORAGE_KEY) ?? "{}",
@@ -2069,18 +2183,11 @@ export default function Home() {
       return EMPTY_DESIGN;
     }
   });
-  const [designOpen, setDesignOpen] = useState(false);
   const [deepShadows, setDeepShadows] = useState(true);
   const [wideWalk, setWideWalk] = useState(false);
-  const [showOriginal, setShowOriginal] = useState(true);
+
   const api = useRef<SceneAPI | null>(null);
-  useEffect(() => {
-    try {
-      localStorage.setItem(DESIGN_STORAGE_KEY, serializeInteriorDesign(design));
-    } catch {
-      /* Export remains available in browsers that block local storage. */
-    }
-  }, [design]);
+
   const ceilings = ceilingPreference ?? view === "walk";
   const layerPopup = useRef<HTMLDivElement>(null);
   const layerButton = useRef<HTMLButtonElement>(null);
@@ -2203,8 +2310,7 @@ export default function Home() {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "Escape") {
         setInfo(false);
-        setSettings(false);
-        setDesignOpen(false);
+
         setView((mode) => (mode === "walk" ? "orbit" : mode));
         api.current?.clearMeasure();
       }
@@ -2231,8 +2337,7 @@ export default function Home() {
     setFloor("2");
     setSelected(BEDROOM);
     setSide(false);
-    setDesignOpen(false);
-    setShowOriginal(true);
+
     setView("walk");
     api.current?.bedroomShot(shot);
   };
@@ -2240,8 +2345,7 @@ export default function Home() {
     setFloor("1");
     setSelected(id);
     setSide(false);
-    setDesignOpen(false);
-    setShowOriginal(true);
+
     setView("walk");
     api.current?.referenceShot(id);
   };
@@ -2306,18 +2410,9 @@ export default function Home() {
           >
             <Info size={19} />
           </button>
-          <button
-            className="icon-button design-toggle"
-            title="Студия интерьера"
-            aria-label="Студия интерьера"
-            aria-pressed={designOpen}
-            onClick={() => {
-              setDesignOpen(!designOpen);
-              if (view === "dimensions" || view === "plan") setView("orbit");
-            }}
-          >
-            <Paintbrush size={19} />
-          </button>
+          {view !== "dimensions" && view !== "plan" && (
+            <LightPanel lighting={lighting} change={setLighting} rooms={spec.rooms} />
+          )}
           <button
             className="export-button"
             aria-label="Скачать GLB"
@@ -2378,11 +2473,6 @@ export default function Home() {
             </div>
             {view !== "walk" && (
               <div className="sidebar-bottom">
-                <button onClick={() => setSettings(true)}>
-                  <Settings2 size={17} />
-                  Параметры высот
-                  <ChevronRight size={16} />
-                </button>
                 <button onClick={() => setInfo(true)}>
                   <Info size={17} />
                   Источники и допущения
@@ -2415,7 +2505,7 @@ export default function Home() {
               view={view}
               split={split}
               furniture={furniture}
-              showOriginal={showOriginal}
+              lighting={lighting}
               equipment={equipment}
               electrical={electrical}
               ceilings={ceilings}
@@ -2463,7 +2553,7 @@ export default function Home() {
                 onClick={() => {
                   setView("plan");
                   if (floor === "all") setFloor("1");
-                  setDesignOpen(false);
+
                   setMeasure("");
                 }}
               >
@@ -2488,7 +2578,7 @@ export default function Home() {
               </button>
             </div>
           </div>
-          {view !== "dimensions" && view !== "plan" && !designOpen && (
+          {view !== "dimensions" && view !== "plan" && (
             <div className="bedroom-shots" aria-label="Детальные виды комнат">
               {view !== "walk" || selected !== BEDROOM ? (
                 <button type="button" onClick={() => showBedroomShot("bed")}>
@@ -2581,7 +2671,7 @@ export default function Home() {
               >
                 <Sun size={19} />
               </button>
-              <button title="Сохранить изображение" onClick={() => api.current?.screenshot()}>
+              <button title="Фоторежим" aria-label="Фоторежим" onClick={() => setPhoto(true)}>
                 <Camera size={19} />
               </button>
             </div>
@@ -2626,49 +2716,45 @@ export default function Home() {
               </button>
             </div>
           )}
-          {view !== "dimensions" &&
-            view !== "plan" &&
-            view !== "walk" &&
-            !designOpen &&
-            currentRoom && (
-              <div className="selection-card" key={currentRoom.id}>
-                <button
-                  className="close-selection"
-                  title="Снять выбор"
-                  onClick={() => setSelected("")}
-                >
-                  <X size={16} />
-                </button>
-                <span className="eyebrow">{currentRoom.floor} ЭТАЖ</span>
-                <h3>{currentRoom.name}</h3>
-                <div className="room-stats">
-                  <span>
-                    <b>{ru(polygonArea(currentRoom.polygon))}</b> м²<small>в модели</small>
-                  </span>
-                  <span>
-                    <b>{ru(roomHeight(currentRoom, spec), 3)}</b> м
-                    <small>{currentRoom.floor === 1 ? "до потолка" : "в высокой части"}</small>
-                  </span>
-                </div>
-                <details>
-                  <summary>Размеры и источник</summary>
-                  <p>{currentRoom.dimensions}</p>
-                  <small className="source-ref">
-                    {currentRoom.sourceLabel ??
-                      `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
-                  </small>
-                </details>
-                <button
-                  className="enter-room"
-                  onClick={() => {
-                    setSide(false);
-                    setView("walk");
-                  }}
-                >
-                  <Footprints size={16} /> Перейти в прогулку
-                </button>
+          {view !== "dimensions" && view !== "plan" && view !== "walk" && currentRoom && (
+            <div className="selection-card" key={currentRoom.id}>
+              <button
+                className="close-selection"
+                title="Снять выбор"
+                onClick={() => setSelected("")}
+              >
+                <X size={16} />
+              </button>
+              <span className="eyebrow">{currentRoom.floor} ЭТАЖ</span>
+              <h3>{currentRoom.name}</h3>
+              <div className="room-stats">
+                <span>
+                  <b>{ru(polygonArea(currentRoom.polygon))}</b> м²<small>в модели</small>
+                </span>
+                <span>
+                  <b>{ru(roomHeight(currentRoom, spec), 3)}</b> м
+                  <small>{currentRoom.floor === 1 ? "до потолка" : "в высокой части"}</small>
+                </span>
               </div>
-            )}
+              <details>
+                <summary>Размеры и источник</summary>
+                <p>{currentRoom.dimensions}</p>
+                <small className="source-ref">
+                  {currentRoom.sourceLabel ??
+                    `Черновой план · стр. ${currentRoom.sourcePages.join(", ")}`}
+                </small>
+              </details>
+              <button
+                className="enter-room"
+                onClick={() => {
+                  setSide(false);
+                  setView("walk");
+                }}
+              >
+                <Footprints size={16} /> Перейти в прогулку
+              </button>
+            </div>
+          )}
           {view === "walk" && (
             <div className="walk-help">
               <Footprints size={17} />
@@ -2681,31 +2767,6 @@ export default function Home() {
                 {showDoors && " · тап по двери — открыть/закрыть"}
               </span>
             </div>
-          )}
-          {designOpen && view !== "dimensions" && view !== "plan" && (
-            <DesignPanel
-              rooms={spec.rooms}
-              selected={selected}
-              onRoom={(id) => {
-                const room = spec.rooms.find((r) => r.id === id);
-                setSelected(id);
-                if (room && view !== "walk" && floor !== "all" && String(room.floor) !== floor) {
-                  setFloor(room.floor === 2 ? "2" : "1");
-                  requestAnimationFrame(() => api.current?.focus(id));
-                } else api.current?.focus(id);
-              }}
-              design={design}
-              showOriginal={showOriginal}
-              onShowOriginal={setShowOriginal}
-              onChange={setDesign}
-              onClose={() => setDesignOpen(false)}
-              onDownload={() =>
-                save(
-                  new Blob([serializeInteriorDesign(design)], { type: "application/json" }),
-                  "domik-interior.json",
-                )
-              }
-            />
           )}
           {view !== "dimensions" && view !== "plan" && view !== "walk" && (
             <div className="viewport-bottom">
@@ -2741,12 +2802,20 @@ export default function Home() {
           {toast}
         </div>
       )}
-      {(info || settings) && (
+      {photo && api.current && (
+        <PhotoDialog
+          close={() => setPhoto(false)}
+          canTrace={api.current.canTrace && (!cut || view === "walk")}
+          quick={api.current.screenshot}
+          capture={api.current.capture}
+          save={save}
+        />
+      )}
+      {info && (
         <div
           className="modal-backdrop"
           onClick={() => {
             setInfo(false);
-            setSettings(false);
           }}
         >
           <section
@@ -2759,151 +2828,58 @@ export default function Home() {
             <header>
               <div>
                 <span className="eyebrow">ОБМЕРНАЯ ОСНОВА</span>
-                <h2 id="modal-title">{settings ? "Параметры высот" : "Источники и допущения"}</h2>
+                <h2 id="modal-title">Источники и допущения</h2>
               </div>
               <button
                 className="icon-button"
                 title="Закрыть"
                 onClick={() => {
                   setInfo(false);
-                  setSettings(false);
                 }}
               >
                 <X size={22} />
               </button>
             </header>
-            {settings ? (
-              <>
-                <p className="modal-intro">
-                  Изменения сразу перестраивают модель. Скачайте JSON, чтобы сохранить новую версию
-                  для дальнейшей работы.
-                </p>
-                {(
-                  [
-                    ["groundHeight", "Высота первого этажа", 3, 3.6],
-                    ["upperHeight", "Высокая часть второго этажа", 2.75, 3.45],
-                    ["slabThickness", "Толщина перекрытия", 0.12, 0.4],
-                    ["leftKneeHeight", "Низкая точка слева", 1.5, 2.6],
-                    ["rightKneeHeight", "Низкая точка справа", 1.5, 2.6],
-                    ["southRightKneeHeight", "Скос в нижней комнате", 1.5, 2.6],
-                  ] as const
-                ).map(([key, label, min, max]) => (
-                  <label className="parameter" key={key}>
-                    <span>{label}</span>
-                    <input
-                      type="number"
-                      min={min}
-                      max={max}
-                      step={0.001}
-                      value={spec.parameters[key]}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v) && v >= min && v <= max)
-                          setSpec((s) => ({ ...s, parameters: { ...s.parameters, [key]: v } }));
-                      }}
-                    />
-                    <small>м</small>
-                  </label>
-                ))}
-                <h3 className="parameter-heading">Гараж</h3>
-                {(
-                  [
-                    ["ceilingHeight", "Высота потолка", 2.7, 3.5],
-                    ["floorOffset", "Пол относительно дома", -1, 0],
-                  ] as const
-                ).map(([key, label, min, max]) => (
-                  <label className="parameter" key={key}>
-                    <span>{label}</span>
-                    <input
-                      type="number"
-                      min={min}
-                      max={max}
-                      step={0.001}
-                      value={spec.garage[key]}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v) && v >= min && v <= max)
-                          setSpec((s) => ({ ...s, garage: { ...s.garage, [key]: v } }));
-                      }}
-                    />
-                    <small>м</small>
-                  </label>
-                ))}
-                <div className="setting-note">
-                  Размер ворот {ru(spec.garage.gateWidth, 3)} × {ru(spec.garage.gateHeight)} м.
-                  Отметку пола гаража можно уточнить после обмера.
-                </div>
-                <div className="setting-note">
-                  Лестница: {spec.staircase.lowerTreads} + площадка + {spec.staircase.upperTreads}{" "}
-                  проступей. Подъёмов: {stairLayout(spec).totalRisers}, по{" "}
-                  {ru(
-                    ((spec.parameters.groundHeight + spec.parameters.slabThickness) /
-                      stairLayout(spec).totalRisers) *
-                      1000,
-                    0,
-                  )}{" "}
-                  мм. Число проступей подтверждено владельцем; точные размеры площадки и маршей
-                  требуют обмера.
-                </div>
-                <div className="modal-actions">
-                  <button onClick={() => setSpec(originalSpec)}>
-                    <RotateCcw size={16} />
-                    Сбросить
-                  </button>
-                  <button className="primary" onClick={exportJSON}>
-                    <Download size={16} />
-                    Сохранить JSON
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="modal-intro">
-                  Размеры уточнены по сканам RoomPlan и ручным обмерам. Для проёмов, скосов и
-                  лестницы также использованы проектные чертежи. Ниже перечислены допущения.
-                </p>
-                <div className="source-cards">
-                  {floorPlans.map((src, i) => (
-                    <a
-                      key={i}
-                      href={src}
-                      target="_blank"
-                      rel="noreferrer"
-                      download={src.startsWith("data:") ? `floor-${i + 1}.jpg` : undefined}
-                    >
-                      <img src={src} alt={`Обмерный план, ${i + 1} этаж`} />
-                      <span>
-                        {i === 0 ? "Первый этаж" : "Второй этаж"}
-                        {src.startsWith("data:") ? (
-                          <Download size={16} />
-                        ) : (
-                          <ArrowUpRight size={16} />
-                        )}
-                      </span>
-                    </a>
-                  ))}
-                </div>
-                {spec.assumptions.map((a) => (
-                  <article className="assumption" key={a.id}>
-                    <h3>{a.title}</h3>
-                    <p>{a.text}</p>
-                  </article>
-                ))}
-                <div className="modal-actions">
-                  <button onClick={exportJSON}>
-                    <Download size={16} />
-                    Параметры JSON
-                  </button>
-                  <button className="primary" onClick={exportGLB}>
-                    <Download size={16} />
-                    Модель GLB
-                  </button>
-                </div>
-              </>
-            )}
+            <p className="modal-intro">
+              Размеры уточнены по сканам RoomPlan и ручным обмерам. Для проёмов, скосов и лестницы
+              также использованы проектные чертежи. Ниже перечислены допущения.
+            </p>
+            <div className="source-cards">
+              {floorPlans.map((src, i) => (
+                <a
+                  key={i}
+                  href={src}
+                  target="_blank"
+                  rel="noreferrer"
+                  download={src.startsWith("data:") ? `floor-${i + 1}.jpg` : undefined}
+                >
+                  <img src={src} alt={`Обмерный план, ${i + 1} этаж`} />
+                  <span>
+                    {i === 0 ? "Первый этаж" : "Второй этаж"}
+                    {src.startsWith("data:") ? <Download size={16} /> : <ArrowUpRight size={16} />}
+                  </span>
+                </a>
+              ))}
+            </div>
+            {spec.assumptions.map((a) => (
+              <article className="assumption" key={a.id}>
+                <h3>{a.title}</h3>
+                <p>{a.text}</p>
+              </article>
+            ))}
+            <div className="modal-actions">
+              <button onClick={exportJSON}>
+                <Download size={16} />
+                Параметры JSON
+              </button>
+              <button className="primary" onClick={exportGLB}>
+                <Download size={16} />
+                Модель GLB
+              </button>
+            </div>
           </section>
         </div>
-      )}
+      )}{" "}
     </main>
   );
 }
