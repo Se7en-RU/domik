@@ -101,7 +101,8 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   finishes.name = "Кабинет · отделка и светильники";
   lights.name = "Кабинет · локальный свет";
   const replacedIds = new Set<string>();
-  let accent: THREE.Mesh | undefined;
+  const ceilingLights = new THREE.Group();
+  lights.add(ceilingLights);
   const room = spec.rooms.find((r) => r.id === OFFICE);
   const wall = spec.walls.find((w) => w.id === "F1-W04");
   const window = wall?.openings?.find((o) => o.id === "F1-WIN06");
@@ -109,7 +110,7 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   const desk = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-DESK");
   const chair = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-CHAIR");
   if (!room || !wall || !window || !wardrobe || !desk || !chair)
-    return { furniture, finishes, lights, replacedIds, accent, furnitureLights };
+    return { furniture, finishes, lights, replacedIds, ceilingLights, furnitureLights };
 
   const paint = (color: number, roughness = 0.77, metalness = 0) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -118,7 +119,8 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   const deskMat = paint(0x484441);
   const black = paint(0x20201f, 0.56, 0.23);
   const slat = paint(0x6d4c30);
-  const blinds = paint(0xc8c6bd, 0.63);
+  const shell = paint(0x171719, 0.48, 0.21);
+  const blinds = paint(0x17181a, 0.55);
   const hardware = paint(0x92908a, 0.44, 0.62);
   const leather = new THREE.MeshPhysicalMaterial({
     color: 0xa2643f,
@@ -191,6 +193,8 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
     mesh.castShadow =
       group === furniture && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial);
     mesh.receiveShadow = !mat.transparent;
+    if (mat === blinds) mesh.name = "Кабинет · чёрные жалюзи";
+    if (mat === shell || mat === warmWhite) mesh.userData.kind = "office-ceiling-fixture";
     if (mat === slat) mesh.name = "Кабинет · экран радиатора";
     if (mat === deskMat || mat === slat) configureHouseMaterial(mesh, OFFICE, "joinery");
     group.add(mesh);
@@ -244,7 +248,27 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   const lower = 0.735;
   const displayTop = top - 0.05;
   const bayCount = 5;
-  const bay = bookcaseWidth / bayCount;
+  const [dx, dz] = desk.position;
+  const [dw, dh, dd] = desk.size;
+  const deskFront = dz - dd / 2;
+  const windowFace = wall.a[1] - wall.t / 2;
+  const end = windowFace;
+  // Stop the moving fronts before the worktop, leaving a fixed end panel.
+  const panelStart = deskFront - 0.06;
+  const bay = (panelStart - zStart) / bayCount;
+  const panel = add(
+    furniture,
+    graphite,
+    new RoundedBoxGeometry(0.026, top - 0.08, end - panelStart, 2, 0.002),
+    xFront - 0.013,
+    (top + 0.08) / 2,
+    (end + panelStart) / 2,
+    0,
+    0,
+    0,
+    true,
+  );
+  if (panel) panel.name = "Кабинет · глухая секция у стола";
   const pitchY = (displayTop - lower) / 5;
   box(
     furniture,
@@ -259,10 +283,20 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   box(furniture, carcass, xBack + 0.028, top / 2, wardrobe.position[1], 0.045, top, bookcaseWidth);
   box(furniture, black, xFront - 0.047, 0.038, wardrobe.position[1], 0.038, 0.076, bookcaseWidth);
   for (let b = 0; b <= bayCount; b++) {
-    const z = THREE.MathUtils.clamp(zStart + b * bay, zStart + 0.01, zStart + bookcaseWidth - 0.01);
+    const z = THREE.MathUtils.clamp(zStart + b * bay, zStart + 0.01, panelStart - 0.01);
     box(furniture, graphite, (xFront + xBack) / 2, top / 2, z, xFront - xBack, top, 0.02);
   }
 
+  box(
+    furniture,
+    graphite,
+    (xFront + xBack) / 2,
+    top / 2,
+    end - 0.01,
+    xFront - xBack - 0.054,
+    top,
+    0.02,
+  );
   for (let b = 0; b < bayCount; b++) {
     const z = zStart + (b + 0.5) * bay;
     for (let d = 0; d < 2; d++) {
@@ -377,11 +411,7 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
     }
   }
 
-  const [dx, dz] = desk.position;
-  const [dw, dh, dd] = desk.size;
-  const deskFront = dz - dd / 2;
   const [left, right] = [wall.a[0] + window.start, wall.a[0] + window.start + window.width];
-  const windowFace = wall.a[1] - wall.t / 2;
   const sideWall = Math.max(
     ...room.polygon.filter(([, z]) => Math.abs(z - windowFace) < 0.001).map(([x]) => x),
   );
@@ -714,54 +744,35 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
       0.0018,
     );
 
-  const north = spec.walls.find((w) => w.id === "F1-W15");
-  if (north) {
-    const navy = paint(0x29354a, 0.91);
-    const a = north.a[0];
-    const b = north.b[0];
-    accent = add(
-      finishes,
-      navy,
-      new THREE.PlaneGeometry(b - a - 0.004, spec.parameters.groundHeight - 0.004),
-      (a + b) / 2,
-      spec.parameters.groundHeight / 2,
-      north.a[1] + north.t / 2 + 0.002,
-      0,
-      0,
-      0,
-      true,
-    );
-    if (accent) configureHouseMaterial(accent, OFFICE, "plaster");
-  }
+  // Centre the two columns in the clear span from the wardrobe to the side wall.
+  const lampY = spec.parameters.groundHeight - 0.08;
+  const midZ = (windowFace + Math.min(...room.polygon.map(([, z]) => z))) / 2;
 
-  const lampY = spec.parameters.groundHeight - 0.085;
-  for (const [x, z] of [
-    [0.98, 7.61],
-    [2.41, 8.53],
-    [1.5, 9.21],
-  ]) {
-    add(finishes, black, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 24), x, lampY, z);
-    add(
-      finishes,
-      warmWhite,
-      new THREE.CylinderGeometry(0.031, 0.031, 0.004, 18),
-      x,
-      lampY - 0.079,
-      z,
-    );
+  for (const x of [centre - 0.4, centre + 0.4]) {
+    for (const z of [midZ - 1.115, midZ, midZ + 1.115]) {
+      add(finishes, shell, new THREE.CylinderGeometry(0.045, 0.045, 0.16, 32), x, lampY, z);
+      add(
+        finishes,
+        warmWhite,
+        new THREE.CylinderGeometry(0.033, 0.033, 0.004, 32),
+        x,
+        lampY - 0.079,
+        z,
+      );
+      const spot = new THREE.SpotLight(0xffe6ce, 3.8, 3.6, 0.47, 0.77, 2);
+      spot.position.set(x, lampY - 0.082, z);
+      spot.target.position.set(x, 0, z);
+      ceilingLights.add(spot, spot.target);
+    }
   }
   function ambientAccent(x: number, y: number, z: number, intensity: number, reach: number) {
     const light = new THREE.PointLight(0xffc081, intensity, reach, 2);
     light.position.set(x, y, z);
     furnitureLights.add(light);
   }
-  ambientAccent(xFront + 0.025, 1.26, wardrobe.position[1] - 0.65, 0.22, 0.85);
-  ambientAccent(xFront + 0.025, 2.12, wardrobe.position[1] + 0.52, 0.26, 0.88);
+  ambientAccent(xFront + 0.025, 1.26, zStart + 1.5 * bay, 0.22, 0.85);
+  ambientAccent(xFront + 0.025, 2.12, zStart + 3.5 * bay, 0.26, 0.88);
   ambientAccent(centre, dh - 0.111, screenZ - 0.12, 0.36, 0.68);
-  const spot = new THREE.SpotLight(0xffdec5, 14, 3.1, Math.PI / 4, 0.82, 2);
-  spot.position.set(1.5, lampY - 0.1, 9.21);
-  spot.target.position.set(1.3, 0.0, 8.76);
-  lights.add(spot, spot.target);
 
   for (const [group, byMaterial] of batches)
     for (const [material, geometries] of byMaterial) {
@@ -774,5 +785,5 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
       for (const geometry of geometries) geometry.dispose();
     }
   for (const item of [wardrobe, desk, chair]) replacedIds.add(item.id);
-  return { furniture, finishes, lights, replacedIds, accent, furnitureLights };
+  return { furniture, finishes, lights, replacedIds, ceilingLights, furnitureLights };
 }
