@@ -5,7 +5,6 @@ import { pointInPolygon, roomInteriorPolygon, roomWallFaces } from "../lib/dimen
 import { polygonArea } from "../lib/model.mjs";
 import { garageStepLayout } from "./garage-step-layout.mjs";
 import { garageWalls, stairLayout } from "../lib/layout.mjs";
-import "./technical-plan.css";
 
 type Spec = typeof house;
 type Floor = "1" | "2";

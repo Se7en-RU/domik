@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { createPorcelainMaterial, mapPorcelainUV } from "./porcelain";
 import { upperHeightAt } from "../lib/model.mjs";
+import { configureThinGlazing } from "./window-glazing";
 import type house from "../lib/house.json";
 
 function finish(color: number, roughness = 0.48, metalness = 0) {
@@ -79,7 +80,7 @@ export function bathroomDetails(
     groups.push(group);
     floor.add(group);
     const [x, z] = item.position,
-      [w, h, d] = item.size;
+      [w, , d] = item.size;
     const led = new THREE.MeshStandardMaterial({
       color: 0xffe6cc,
       emissive: 0xffbb70,
@@ -87,6 +88,7 @@ export function bathroomDetails(
     });
     const meta = { ...anchor.userData, kind: "furniture" };
     const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const glass = item.kind === "shower" ? new THREE.MeshStandardMaterial() : undefined;
     function add(mat: THREE.Material, geo: THREE.BufferGeometry, a: number, b: number, c: number) {
       geo.translate(a, b, c);
       const list = parts.get(mat) ?? [];
@@ -190,22 +192,12 @@ export function bathroomDetails(
         old.geometry.dispose();
         old.material.dispose();
       }
-      if (item.kind === "shower") {
+      if (glass) {
         const left = divider + thickness / 2,
           right = east,
           opening = right - left;
         const center = (left + right) / 2;
         const front = frontPlane;
-        const glass = new THREE.MeshPhysicalMaterial({
-          color: 0xadced3,
-          transparent: true,
-          opacity: 0.16,
-          roughness: 0.08,
-          metalness: 0.18,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          forceSinglePass: true,
-        });
         // The existing continuous porcelain finish runs through the doorway.
         // Draw the linear drain flush with that finish, with no raised sill.
         const level = 0.012 + 0.0014;
@@ -300,6 +292,7 @@ export function bathroomDetails(
       const buffers = geos.map((g) => (g.index ? g.toNonIndexed() : g));
       const geo = mergeGeometries(buffers);
       const m = new THREE.Mesh(geo, material);
+      if (material === glass) configureThinGlazing(m);
       m.userData = { ...meta };
       m.name =
         item.id +

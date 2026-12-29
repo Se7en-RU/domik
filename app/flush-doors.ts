@@ -200,6 +200,32 @@ function occupiesFrame(e: Entry, base: number, p: Walker) {
     return dx * dx + dz * dz < p.radius * p.radius;
   });
 }
+// The plaster infill covers the upper part of the reveal. Trim only
+// triangles facing into that opening, never the main wall or its bounds.
+function trimReveal(floor: THREE.Group, wall: Wall, opening: Opening, header: number) {
+  const high = opening.sill + opening.height;
+  const dx = wall.b[0] - wall.a[0],
+    dz = wall.b[1] - wall.a[1];
+  const length = Math.hypot(dx, dz);
+  for (const mesh of floor.children) {
+    if (!(mesh instanceof THREE.Mesh) || mesh.userData.wallId !== wall.id || mesh.geometry.index)
+      continue;
+    const pos = mesh.geometry.attributes.position;
+    const along = (i: number) =>
+      ((pos.getX(i) - wall.a[0]) * dx + (pos.getZ(i) - wall.a[1]) * dz) / length;
+    const end = opening.start + opening.width;
+    for (let i = 0; i < pos.count; i += 3) {
+      const corners = [i, i + 1, i + 2];
+      if (
+        ![opening.start, end].some((edge) => corners.every((j) => Math.abs(along(j) - edge) < 1e-5))
+      )
+        continue;
+      if (!corners.every((j) => pos.getY(j) <= high + 1e-5)) continue;
+      for (const j of corners) if (Math.abs(pos.getY(j) - high) < 1e-5) pos.setY(j, high - header);
+    }
+  }
+}
+
 export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = planSwings) {
   const entries = new Map<string, Entry>();
   const leaves: THREE.Mesh[] = [],
@@ -260,6 +286,10 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         // The brick/plaster header is not part of the lacquered joinery: keep
         // exact wall color and the existing bedroom material / editor integration.
         if (plaster) {
+          // Box order is +X, -X, +Y, -Y, +Z, -Z. Only the underside and
+          // both room-facing surfaces are exposed below the wall lintel.
+          geometry.setDrawRange(18, 18);
+          trimReveal(floors[d.floor], w, o, d.header);
           const sides = [1, -1].map(
             (side) =>
               spec.rooms.find(

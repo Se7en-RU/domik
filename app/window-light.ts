@@ -1,3 +1,4 @@
+import { forEachContact } from "./static-parts";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import { lit, times, type Lighting } from "./sun";
 import * as THREE from "three";
@@ -85,7 +86,6 @@ export function createWindowLighting(
     if (!dirty) return;
     dirty = false;
     pixels.fill(0);
-    const box = new THREE.Box3();
     const dx = 1 / (size * scale.x),
       dz = 1 / (size * scale.z);
     root.updateMatrixWorld(true);
@@ -94,28 +94,28 @@ export function createWindowLighting(
       const { kind, floor } = mesh.userData;
       const wall = kind === "wall";
       if (!wall && kind !== "furniture" && kind !== "equipment") return;
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
-      const { min, max } = box;
-      const gap = Math.max(0, min.y - (floor === 2 ? upper : 0));
-      if (gap > 0.9 || max.y - min.y < 0.018) return;
-      const narrow = Math.min(max.x - min.x, max.z - min.z);
-      if (wall && narrow > 0.5) return;
-      const blur = wall ? 0.085 : 0.052 + 0.38 * gap;
-      const strength = ((wall ? 0.48 : 0.78) * Math.min(1, narrow * 14)) / (1 + 2.6 * gap);
-      const x0 = Math.max(0, Math.floor((min.x - blur - origin.x) / dx));
-      const z0 = Math.max(0, Math.floor((min.z - blur - origin.z) / dz));
-      for (let j = z0; j < size && j * dz + origin.z < max.z + blur; j++) {
-        const z = origin.z + (j + 0.5) * dz;
-        const az = Math.max(min.z - z, 0, z - max.z);
-        for (let i = x0; i < size && i * dx + origin.x < max.x + blur; i++) {
-          const x = origin.x + (i + 0.5) * dx;
-          const ax = Math.max(min.x - x, 0, x - max.x);
-          const fade = 1 - THREE.MathUtils.smoothstep(Math.sqrt(ax * ax + az * az), 0, blur);
-          const k = 2 * (j * size + i) + (floor === 2 ? 1 : 0);
-          pixels[k] = Math.max(pixels[k], 255 * strength * fade);
+      forEachContact(mesh, (box) => {
+        const { min, max } = box;
+        const gap = Math.max(0, min.y - (floor === 2 ? upper : 0));
+        if (gap > 0.9 || max.y - min.y < 0.018) return;
+        const narrow = Math.min(max.x - min.x, max.z - min.z);
+        if (wall && narrow > 0.5) return;
+        const blur = wall ? 0.085 : 0.052 + 0.38 * gap;
+        const strength = ((wall ? 0.48 : 0.78) * Math.min(1, narrow * 14)) / (1 + 2.6 * gap);
+        const x0 = Math.max(0, Math.floor((min.x - blur - origin.x) / dx));
+        const z0 = Math.max(0, Math.floor((min.z - blur - origin.z) / dz));
+        for (let j = z0; j < size && j * dz + origin.z < max.z + blur; j++) {
+          const z = origin.z + (j + 0.5) * dz;
+          const az = Math.max(min.z - z, 0, z - max.z);
+          for (let i = x0; i < size && i * dx + origin.x < max.x + blur; i++) {
+            const x = origin.x + (i + 0.5) * dx;
+            const ax = Math.max(min.x - x, 0, x - max.x);
+            const fade = 1 - THREE.MathUtils.smoothstep(Math.sqrt(ax * ax + az * az), 0, blur);
+            const k = 2 * (j * size + i) + (floor === 2 ? 1 : 0);
+            pixels[k] = Math.max(pixels[k], 255 * strength * fade);
+          }
         }
-      }
+      });
     });
     contacts.needsUpdate = true;
   }
@@ -133,6 +133,7 @@ export function createWindowLighting(
     .replace(
       "RE_Direct_RectArea( rectAreaLight,",
       `
+      if (!any(greaterThan(rectAreaLight.color, vec3(0.0)))) continue;
       rectAreaLight.color *= 1.0 - smoothstep(3.0, 5.0, distance(rectAreaLight.position, geometryPosition));
       if (any(greaterThan(rectAreaLight.color, vec3(0.0))))
         RE_Direct_RectArea( rectAreaLight,`,
@@ -150,6 +151,8 @@ export function createWindowLighting(
         loop.replace(count, shadows) +
         `
       for(int i=${shadows}; i<${count}; ++i){
+        // Uniform across the draw. Keep the shader stable when switches change.
+        if (!any(greaterThan(${light}s[i].color,vec3(0.0)))) continue;
         ${getInfo}(${light}s[i],geometryPosition,directLight);
         if(directLight.visible) RE_Direct(directLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
       }

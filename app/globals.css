@@ -116,7 +116,6 @@ p {
 .brand,
 .floor-tabs,
 .top-actions,
-.export-button,
 .room-row,
 .sidebar-heading {
   display: flex;
@@ -187,7 +186,6 @@ p {
   background: var(--tint);
   color: var(--accent);
 }
-.export-button,
 .enter-room {
   justify-content: center;
   gap: 9px;
@@ -199,7 +197,6 @@ p {
   font-size: 14px;
   font-weight: 600;
 }
-.export-button:hover,
 .enter-room:hover {
   background: #0d493e;
 }
@@ -682,75 +679,6 @@ p {
   display: flex;
   justify-content: space-between;
   border-top: 1px solid #e1e9ed;
-}
-.modal-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 24px;
-}
-.modal-actions button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 14px;
-  padding: 12px 15px;
-  border: 1px solid #cbdbe5;
-  border-radius: 7px;
-}
-.modal-actions .primary {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
-.parameter {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 0;
-  border-bottom: 1px solid #e2e9ee;
-  font-size: 14px;
-}
-.parameter > span {
-  flex: 1;
-}
-.parameter input {
-  width: 85px;
-  background: white;
-  border: 1px solid #cbdce6;
-  border-radius: 6px;
-  padding: 8px;
-  text-align: right;
-  font: inherit;
-  color: #31576d;
-}
-.parameter small {
-  color: #869ba8;
-}
-.setting-note {
-  font-size: 13px;
-  line-height: 1.65;
-  background: #edf4f7;
-  border-radius: 7px;
-  padding: 14px;
-  margin-top: 22px;
-  color: #6b8594;
-}
-.toast {
-  position: fixed;
-  bottom: 26px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 200;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  background: #244d64;
-  color: #fff;
-  padding: 13px 20px;
-  border-radius: 9px;
-  font-size: 14px;
-  box-shadow: 0 8px 24px #102a3c30;
 }
 .error-banner {
   position: absolute;
@@ -1246,13 +1174,6 @@ p {
     gap: 4px;
     margin-left: auto;
   }
-  .export-button {
-    min-height: 36px;
-    padding: 9px;
-  }
-  .export-button span {
-    display: none;
-  }
   .floor-tabs {
     order: 3;
     flex: 0 0 100%;
@@ -1328,27 +1249,14 @@ p {
   .room-label {
     font-size: 11px;
   }
-  .parameter {
-    font-size: 13px;
-  }
   .measure-result {
     top: 120px;
     left: 14px;
     font-size: 12px;
   }
-  .modal-actions button {
-    font-size: 12px;
-    padding: 11px;
-  }
   .source-cards img {
     height: 110px;
   }
-}
-
-.parameter-heading {
-  margin-top: 24px;
-  font-size: 16px;
-  font-weight: 550;
 }
 
 /* Room-facing walls, not construction axes, own selection and dimensions. */
@@ -1707,7 +1615,6 @@ p {
     gap: 6px;
   }
   .brand p,
-  .export-button span,
   .light-toggle span,
   .viewport-bottom,
   .mouse-hint,
@@ -1734,10 +1641,6 @@ p {
     min-width: 0;
     font-size: 12px;
     padding: 5px 9px;
-  }
-  .export-button {
-    min-height: 34px;
-    padding: 8px;
   }
   .viewport-top {
     top: 6px;
