@@ -50,6 +50,24 @@ export function bathroomDetails(
     white = finish(0xf8f7f3, 0.29),
     oak = finish(0xa9825d, 0.58);
   const tile = createPorcelainMaterial("bath-wall");
+  // One front plane for the tiled partition, shelves and shower frame.
+  const room = spec.rooms.find((r) => r.id === "F2-SHOWER")!;
+  const stack = spec.furniture.items.find((i) => i.id === "F2-FUR-LAUNDRY")!;
+  const west = Math.min(...room.polygon.map((p) => p[0]));
+  const east = Math.max(...room.polygon.map((p) => p[0]));
+  const rear = Math.max(...room.polygon.map((p) => p[1]));
+  const frontPlane = stack.position[1] - stack.size[2] / 2 - 0.034;
+  const depth = rear - frontPlane,
+    midZ = (rear + frontPlane) / 2;
+  const divider = stack.position[0] + stack.size[0] / 2 + 0.05;
+  const thickness = 0.085;
+  const nicheWidth = divider - thickness / 2 - west,
+    nicheX = west + nicheWidth / 2;
+  const ceiling = upperHeightAt(divider, midZ, spec.parameters, "main");
+  const drain = finish(0x252326, 0.32, 0.5);
+  drain.polygonOffset = true;
+  drain.polygonOffsetFactor = -1;
+  drain.polygonOffsetUnits = -2;
   for (const item of spec.furniture.items) {
     if (!["vanity", "bath", "shower", "laundry"].includes(item.kind)) continue;
     const anchor = root.getObjectByName(item.id);
@@ -173,10 +191,11 @@ export function bathroomDetails(
         old.material.dispose();
       }
       if (item.kind === "shower") {
-        const left = x - w / 2,
-          right = x + w / 2,
-          front = z - d / 2,
-          rear = z + d / 2;
+        const left = divider + thickness / 2,
+          right = east,
+          opening = right - left;
+        const center = (left + right) / 2;
+        const front = frontPlane;
         const glass = new THREE.MeshPhysicalMaterial({
           color: 0xadced3,
           transparent: true,
@@ -187,29 +206,38 @@ export function bathroomDetails(
           side: THREE.DoubleSide,
           forceSinglePass: true,
         });
-        const top = 2.12;
-        box(white, x, 0.047, z, w, 0.094, d, 0.012);
-        box(black, x, 0.095, rear - 0.1, 0.52, 0.004, 0.046);
-        for (const y of [0.105, top]) {
-          box(black, x, y, front + 0.015, w, 0.026, 0.03);
-          box(black, left + 0.014, y, z, 0.028, 0.026, d);
+        // The existing continuous porcelain finish runs through the doorway.
+        // Draw the linear drain flush with that finish, with no raised sill.
+        const level = 0.012 + 0.0014;
+        const slotWidth = opening - 0.16;
+        add(
+          drain,
+          new THREE.PlaneGeometry(slotWidth, 0.046).rotateX(-Math.PI / 2),
+          center,
+          level,
+          rear - 0.094,
+        );
+        const frame = 0.022,
+          top = ceiling - frame;
+        box(black, center, ceiling - frame / 2, front + frame / 2, opening, frame, frame);
+        for (const a of [left + frame / 2, right - frame / 2])
+          box(black, a, (level + top) / 2, front + frame / 2, frame, top - level, frame);
+        const seam = left + opening * 0.34;
+        const bottom = level + 0.006;
+        for (const [a, b] of [
+          [left + frame, seam - 0.002],
+          [seam + 0.002, right - frame],
+        ]) {
+          box(glass, (a + b) / 2, (top + bottom) / 2, front + 0.015, b - a, top - bottom, 0.008);
         }
-        for (const [a, c] of [
-          [left + 0.014, front + 0.015],
-          [right - 0.014, front + 0.015],
-          [left + 0.014, rear - 0.014],
-          [left + 0.262, front + 0.015],
-        ])
-          box(black, a, 1.11, c, 0.024, 2.025, 0.025);
-        box(glass, left + 0.014, 1.11, z, 0.008, 1.995, d - 0.045);
-        box(glass, left + 0.137, 1.11, front + 0.015, 0.225, 1.995, 0.008);
-        box(glass, (left + 0.28 + right - 0.03) / 2, 1.11, front + 0.015, w - 0.31, 1.995, 0.008);
+        // Only the fixed pane has a slim shoe. The door opens over the tile.
+        box(black, (left + seam) / 2, level + 0.004, front + 0.015, seam - left, 0.008, 0.015);
         for (const y of [0.39, 1.78])
           box(black, right - 0.043, y, front + 0.015, 0.066, 0.075, 0.038, 0.004);
         for (const sign of [-1, 1]) {
-          box(black, left + 0.333, 1.1, front + 0.015 + sign * 0.046, 0.018, 0.28, 0.018, 0.004);
+          box(black, seam + 0.06, 1.1, front + 0.015 + sign * 0.046, 0.018, 0.28, 0.018, 0.004);
           for (const y of [0.98, 1.22])
-            box(black, left + 0.333, y, front + 0.015 + sign * 0.023, 0.018, 0.017, 0.05);
+            box(black, seam + 0.06, y, front + 0.015 + sign * 0.023, 0.018, 0.017, 0.05);
         }
         const pipe = rear - 0.044;
         for (const y of [1, 1.9]) disc(black, x, y, pipe + 0.032, 0.031, 0.083);
@@ -229,10 +257,8 @@ export function bathroomDetails(
         );
         add(black, new THREE.TubeGeometry(hose, 28, 0.008, 8, false), 0, 0, 0);
       } else {
-        const front = z - d / 2,
-          divider = x + w / 2 + 0.05;
-        const ceiling = upperHeightAt(divider, z, spec.parameters, "main");
-        box(tile, divider, ceiling / 2, z - 0.015, 0.085, ceiling, d + 0.098);
+        const front = z - d / 2;
+        box(tile, divider, ceiling / 2, midZ, thickness, ceiling, depth);
         const dark = finish(0x161b22, 0.15, 0.32);
         const drum = finish(0x34404a, 0.11, 0.62);
         const panel = finish(0xebeae6, 0.36);
@@ -260,13 +286,13 @@ export function bathroomDetails(
           } else box(panel, x - 0.2, base + 0.092, front + 0.035, 0.126, 0.112, 0.02, 0.005);
         }
         box(black, x, 0.014, z, 0.577, 0.028, 0.55);
-        box(oak, x, 0.885, z, 0.626, 0.039, d);
-        box(oak, x, 1.785, z, 0.673, 0.045, d + 0.01);
+        box(oak, nicheX, 0.885, midZ, nicheWidth, 0.039, depth);
+        box(oak, nicheX, 1.785, midZ, nicheWidth, 0.045, depth);
         box(led, x, 1.758, front + 0.048, 0.595, 0.009, 0.012);
-        box(oak, x, 1.997, z + 0.29, 0.66, 0.39, 0.025);
+        box(oak, nicheX, 1.997, rear - 0.014, nicheWidth, 0.39, 0.025);
         for (let i = 0; i < 3; i++)
           box(i === 1 ? panel : white, x - 0.135, 1.84 + i * 0.069, z, 0.297, 0.068, 0.37, 0.03);
-        box(oak, x, (ceiling + 2.18) / 2, z, 0.66, ceiling - 2.18, d - 0.01, 0.008);
+        box(oak, nicheX, (ceiling + 2.18) / 2, midZ, nicheWidth, ceiling - 2.18, depth, 0.006);
         box(led, x, 2.174, front + 0.06, 0.601, 0.009, 0.016);
       }
     }
@@ -278,8 +304,18 @@ export function bathroomDetails(
       m.name =
         item.id +
         " · " +
-        (material === tile ? "плитка" : material === led ? "подсветка" : "деталь");
-      m.castShadow = !material.transparent && material !== led;
+        (material === drain
+          ? "трап"
+          : material === oak
+            ? "полки"
+            : material === tile
+              ? "плитка"
+              : material === led
+                ? "подсветка"
+                : "деталь");
+      // The merged shower fittings span the entire stall. Their bounding
+      // box would bake a solid rectangular contact shadow across the tile.
+      m.castShadow = !material.transparent && material !== led && item.kind !== "shower";
       m.receiveShadow = !material.transparent;
       group.add(m);
       if (material === tile) mapPorcelainUV(m, floor, "bath-wall");
