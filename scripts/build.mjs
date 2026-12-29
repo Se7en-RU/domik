@@ -68,6 +68,11 @@ for (const floor of ["floor-1", "floor-2"]) {
   assert(js.includes(src), `Missing plan ${src}`);
   js = js.replace(src, `data:image/jpeg;base64,${image.toString("base64")}`);
 }
+const posterPath = "./office-poster.webp";
+const poster = await fs.readFile(path.join(projectRoot, "public", posterPath));
+await fs.writeFile(path.join(distDir, posterPath), poster);
+assert(js.includes(posterPath), "Missing office poster");
+js = js.replace(posterPath, `data:image/webp;base64,${poster.toString("base64")}`);
 const css = offline.outputFiles.find((file) => file.path.endsWith(".css")).text;
 const html = document(
   `<style>${css}</style>`,

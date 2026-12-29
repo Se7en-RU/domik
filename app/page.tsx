@@ -32,7 +32,7 @@ import { createBedroomFurniture, wovenFabric, nightstandOak } from "./bedroom-fu
 import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
-import { createOfficeReference } from "./office-reference";
+import { createOfficeReference, officeDesign, finishOfficeRadiator } from "./office-reference";
 import { createGarageReference, createGarageWallFinish } from "./garage-reference";
 import {
   addAsBuiltElectrical,
@@ -1039,7 +1039,7 @@ const Scene = React.memo(function Scene({
     controls.maxDistance = 110;
     controls.screenSpacePanning = true;
     controls.addEventListener("change", requestFrame);
-    const viewerSpec = bathDesign(spec);
+    const viewerSpec = bathDesign(officeDesign(spec));
     const { root, floors, materials } = buildHouse(viewerSpec);
     batchElectrical(floors, addAsBuiltElectrical(viewerSpec, floors));
     scene.add(root);
@@ -1197,7 +1197,11 @@ const Scene = React.memo(function Scene({
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
     floors[1].add(createAsBuiltBoiler(spec));
-    const office = createOfficeReference(spec);
+    finishOfficeRadiator(root);
+    const poster = new THREE.TextureLoader().load("./office-poster.webp", requestFrame);
+    poster.colorSpace = THREE.SRGBColorSpace;
+    poster.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const office = createOfficeReference(spec, poster);
     const garage = createGarageReference(spec, root);
     const garageWallsFinish = createGarageWallFinish(spec);
     floors[1].add(garageWallsFinish);

@@ -6,7 +6,91 @@ import { configureHouseMaterial } from "./realistic-materials";
 
 const OFFICE = "F1-OFFICE";
 
-export function createOfficeReference(spec: typeof model) {
+// The site photo shows two sockets beside the reveal. Preserve the source
+// schedule for export, including the original USB module and height.
+export function officeDesign(spec: typeof model) {
+  const desk = spec.furniture.items.find((i) => i.id === "F1-FUR-OFFICE-DESK");
+  const opening = spec.walls
+    .find((w) => w.id === "F1-W04")
+    ?.openings?.find((o) => o.id === "F1-WIN06");
+  if (!desk || !opening) return spec;
+  return {
+    ...spec,
+    electrical: {
+      ...spec.electrical,
+      items: spec.electrical.items.map((item) =>
+        item.id === "EL-F1-OFF-DESK-TOP"
+          ? {
+              ...item,
+              modules: ["power", "power"],
+              centerHeight: desk.size[1] + 0.16,
+              offset: opening.start - 0.16,
+            }
+          : item,
+      ),
+    },
+  };
+}
+
+// Reuse the equipment anchor. Batch the enamelled sections and valves together
+// so the radiator remains independent of the wooden furniture layer.
+export function finishOfficeRadiator(root: THREE.Object3D) {
+  const radiator = root.getObjectByName("F1-RAD04");
+  if (!radiator || radiator.userData.finished) return;
+  const {
+    size: [w, h, d],
+    sections,
+  } = radiator.userData;
+  const parts: THREE.BufferGeometry[] = [];
+  const pitch = w / sections;
+  for (let i = 0; i < sections; i++) {
+    const x = (i + 0.5) * pitch - w / 2;
+    parts.push(new RoundedBoxGeometry(pitch - 0.004, h, d, 2, 0.009).translate(x, h / 2, 0));
+    for (const side of [-1, 1])
+      parts.push(
+        new RoundedBoxGeometry(0.005, 0.007, d * 0.6, 1, 0.002).translate(
+          x + side * 0.019,
+          h - 0.005,
+          0,
+        ),
+      );
+  }
+  for (const [side, y] of [
+    [1, h - 0.035],
+    [-1, 0.035],
+  ]) {
+    parts.push(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.052, 16)
+        .rotateZ(Math.PI / 2)
+        .translate(side * (w / 2 + 0.024), y, 0)
+        .toNonIndexed(),
+    );
+    parts.push(
+      new THREE.CylinderGeometry(0.021, 0.021, 0.036, 16)
+        .rotateZ(Math.PI / 2)
+        .translate(side * (w / 2 + 0.061), y, 0)
+        .toNonIndexed(),
+    );
+  }
+  const combined = new THREE.Mesh(
+    mergeGeometries(parts),
+    new THREE.MeshStandardMaterial({ color: 0xf3f2ef, roughness: 0.43 }),
+  );
+  for (const g of parts) g.dispose();
+  for (const part of [...radiator.children]) {
+    if (!(part instanceof THREE.Mesh)) continue;
+    part.removeFromParent();
+    part.geometry.dispose();
+    part.material.dispose();
+  }
+  combined.name = "F1-RAD04 · секции и арматура";
+  combined.userData = { kind: "equipment", roomId: OFFICE, floor: 1, furnitureId: radiator.name };
+  combined.castShadow = combined.receiveShadow = true;
+  radiator.add(combined);
+  radiator.userData.finished = true;
+}
+
+export function createOfficeReference(spec: typeof model, poster: THREE.Texture) {
   const furniture = new THREE.Group();
   const finishes = new THREE.Group();
   const lights = new THREE.Group();
@@ -107,6 +191,7 @@ export function createOfficeReference(spec: typeof model) {
     mesh.castShadow =
       group === furniture && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial);
     mesh.receiveShadow = !mat.transparent;
+    if (mat === slat) mesh.name = "Кабинет · экран радиатора";
     if (mat === deskMat || mat === slat) configureHouseMaterial(mesh, OFFICE, "joinery");
     group.add(mesh);
     return mesh;
@@ -295,19 +380,102 @@ export function createOfficeReference(spec: typeof model) {
   const [dx, dz] = desk.position;
   const [dw, dh, dd] = desk.size;
   const deskFront = dz - dd / 2;
-  box(furniture, deskMat, dx, dh - 0.033, dz, dw, 0.066, dd, 0.006);
-  // Furniture-only, vented cover in front of F1-RAD04; the measured radiator is untouched.
-  const screenZ = dz + dd / 2 - 0.193;
-  const screenW = dw - 0.055;
-  for (const y of [0.105, 0.664])
-    box(furniture, carcass, dx, y, screenZ + 0.008, screenW, 0.036, 0.033);
-  const slatCount = Math.floor((dw - 0.055) / 0.026);
+  const [left, right] = [wall.a[0] + window.start, wall.a[0] + window.start + window.width];
+  const windowFace = wall.a[1] - wall.t / 2;
+  const sideWall = Math.max(
+    ...room.polygon.filter(([, z]) => Math.abs(z - windowFace) < 0.001).map(([x]) => x),
+  );
+  const screenW = sideWall - xFront;
+  const centre = (xFront + sideWall) / 2;
+  // A single continuous top. The return fills the reveal up to the inner
+  // face of the 100 mm window frame, with its underside on the sill.
+  const back = wall.a[1] - 0.05,
+    bevel = 0.002;
+  const outline = new THREE.Shape();
+  outline.moveTo(xFront + bevel, -deskFront - bevel);
+  outline.lineTo(sideWall - bevel, -deskFront - bevel);
+  outline.lineTo(sideWall - bevel, -windowFace + bevel);
+  outline.lineTo(right - bevel, -windowFace + bevel);
+  outline.lineTo(right - bevel, -back + bevel);
+  outline.lineTo(left + bevel, -back + bevel);
+  outline.lineTo(left + bevel, -windowFace + bevel);
+  outline.lineTo(xFront + bevel, -windowFace + bevel);
+  outline.closePath();
+  const topGeo = new THREE.ExtrudeGeometry(outline, {
+    depth: dh - window.sill - 2 * bevel,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 2,
+  });
+  const worktop = add(
+    furniture,
+    deskMat,
+    topGeo,
+    0,
+    window.sill + bevel,
+    0,
+    -Math.PI / 2,
+    0,
+    0,
+    true,
+  );
+  if (worktop) worktop.name = "Кабинет · столешница-подоконник";
+
+  const screenZ = windowFace - 0.2;
+  const screenBottom = 0.065,
+    screenTop = window.sill;
+  for (const y of [screenBottom + 0.025, screenTop - 0.025])
+    box(furniture, carcass, centre, y, screenZ + 0.025, screenW, 0.036, 0.016);
+  const slatCount = Math.round(screenW / 0.032);
+  const pitch = (screenW - 0.019) / (slatCount - 1);
   for (let j = 0; j < slatCount; j++) {
-    const x = dx + (j - (slatCount - 1) / 2) * 0.026;
-    box(furniture, slat, x, 0.387, screenZ, 0.02, 0.61, 0.034, 0.003);
+    const x = xFront + 0.0095 + j * pitch;
+    box(
+      furniture,
+      slat,
+      x,
+      (screenBottom + screenTop) / 2,
+      screenZ,
+      0.019,
+      screenTop - screenBottom,
+      0.034,
+      0.002,
+    );
   }
-  box(furniture, black, dx, 0.035, screenZ, dw - 0.045, 0.06, 0.039);
-  box(furniture, ember, dx, dh - 0.067, screenZ - 0.027, dw - 0.071, 0.003, 0.012);
+  box(furniture, black, centre, screenBottom / 2, screenZ, screenW, screenBottom, 0.039);
+  box(furniture, ember, centre, screenTop - 0.003, screenZ - 0.027, screenW - 0.025, 0.004, 0.012);
+
+  // The left side as seen from the chair faces -X. The plane's local +X
+  // points along +Z, keeping the lettering readable.
+  const artZ = deskFront - 0.41,
+    artY = 1.62,
+    artHeight = 0.83,
+    artWidth = 0.623;
+  const frame = paint(0x121212, 0.42);
+  box(
+    furniture,
+    frame,
+    sideWall - 0.019,
+    artY,
+    artZ,
+    0.036,
+    artHeight + 0.04,
+    artWidth + 0.04,
+    0.003,
+  );
+  const print = add(
+    furniture,
+    new THREE.MeshStandardMaterial({ map: poster, roughness: 0.83 }),
+    new THREE.PlaneGeometry(artWidth, artHeight),
+    sideWall - 0.038,
+    artY,
+    artZ,
+    0,
+    -Math.PI / 2,
+    0,
+    true,
+  );
+  if (print) print.name = "Кабинет · Тренируйся!";
 
   const monitorX = dx - 0.15;
   const monitorZ = dz + 0.08;
@@ -380,7 +548,7 @@ export function createOfficeReference(spec: typeof model) {
     add(furniture, fanGlow, new THREE.TorusGeometry(0.044, 0.003, 6, 24), pcX, y, pcZ - 0.09);
   }
   box(furniture, glass, pcX, dh + 0.193, pcZ - 0.146, 0.214, 0.332, 0.005);
-  const lampX = dx - dw / 2 + 0.17;
+  const lampX = dx - dw / 2 + 0.29;
   const lampZ = dz + 0.078;
   add(
     furniture,
@@ -519,8 +687,6 @@ export function createOfficeReference(spec: typeof model) {
     );
   }
 
-  const [left, right] = [wall.a[0] + window.start, wall.a[0] + window.start + window.width];
-  const windowFace = wall.a[1] - wall.t / 2;
   const headY = window.sill + window.height - 0.041;
   const blindW = right - left - 0.071;
   const blindX = (left + right) / 2;
@@ -591,7 +757,7 @@ export function createOfficeReference(spec: typeof model) {
   }
   ambientAccent(xFront + 0.025, 1.26, wardrobe.position[1] - 0.65, 0.22, 0.85);
   ambientAccent(xFront + 0.025, 2.12, wardrobe.position[1] + 0.52, 0.26, 0.88);
-  ambientAccent(dx, dh - 0.111, screenZ - 0.12, 0.36, 0.68);
+  ambientAccent(centre, dh - 0.111, screenZ - 0.12, 0.36, 0.68);
   const spot = new THREE.SpotLight(0xffdec5, 14, 3.1, Math.PI / 4, 0.82, 2);
   spot.position.set(1.5, lampY - 0.1, 9.21);
   spot.target.position.set(1.3, 0.0, 8.76);
