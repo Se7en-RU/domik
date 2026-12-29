@@ -89,7 +89,16 @@ p {
     animation: none;
   }
 }
-.scene-host.ready .viewer-loading {
+.scene-host.preparing .viewer-loading {
+  inset: auto auto 24px 50%;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 3;
+}
+.scene-host.ready:not(.preparing) .viewer-loading {
   display: none;
 }
 .topbar {

@@ -988,7 +988,7 @@ const Scene = React.memo(function Scene({
       if (!live || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        renderFrame(false);
+        renderFrame();
       });
     }
     let renderer: THREE.WebGLRenderer;
@@ -1793,17 +1793,17 @@ const Scene = React.memo(function Scene({
         fixtures(o, "F1-KITCHEN");
     });
     let illumination: Lighting | undefined;
-    function renderFrame(preload: boolean) {
+    function renderFrame() {
       if (shooting) return;
       const s = latest.current;
-      const isWalk = preload || s.view === "walk";
+      const isWalk = s.view === "walk";
       const floor = isWalk ? "all" : s.floor;
       const split = !isWalk && floor === "all" && s.split;
       floors[1].visible = true;
       floors[2].visible = floor !== "1";
       floors[2].position.y =
         spec.parameters.groundHeight + spec.parameters.slabThickness + (split ? 4.8 : 0);
-      if (doors.setShown(s.showDoors, isWalk && walking && !preload ? walk.player() : undefined)) {
+      if (doors.setShown(s.showDoors, isWalk && walking ? walk.player() : undefined)) {
         daylight.invalidateShadows();
         windowLighting.invalidateDirectShadows();
         needsDraw = true;
@@ -1840,7 +1840,7 @@ const Scene = React.memo(function Scene({
         });
         needsAppearance = true;
       }
-      if (!preload && walking !== isWalk) {
+      if (walking !== isWalk) {
         walking = isWalk;
         stopCameraTransition();
         controls.enabled = !isWalk;
@@ -1862,7 +1862,7 @@ const Scene = React.memo(function Scene({
         // Return WASD and the arrows to the scene after using the native select.
         renderer.domElement.focus({ preventScroll: true });
       }
-      const isPlan = !preload && s.view === "plan";
+      const isPlan = s.view === "plan";
       const studio = !isWalk && s.view === "orbit" && !s.landscape;
       ground.visible = studio;
       lawn.visible = !studio;
@@ -1871,10 +1871,10 @@ const Scene = React.memo(function Scene({
       lowerCut.constant = 1.15;
       upperCut.constant = floors[2].position.y + 1.15;
       if (isWalk) {
-        if (!preload) walk.update();
+        walk.update();
         // Never switch lens, exposure or lighting at a room boundary.
         const framing = walkVerticalFov(camera.aspect, s.wideWalk);
-        if (!preload && camera.fov !== framing) {
+        if (camera.fov !== framing) {
           camera.fov = framing;
           camera.updateProjectionMatrix();
           needsDraw = true;
@@ -1930,7 +1930,7 @@ const Scene = React.memo(function Scene({
       // elevations, colliders, measurement surfaces or the model export.
       upperEnvelope.visible = isWalk && s.ceilings;
       windowLighting.setWalking(isWalk);
-      // Keep light counts stable across switches to reuse compiled PBR programs.
+      // Switch room fixtures with their layers.
       bedroomDetails.lights.visible = isWalk || (!isPlan && floor !== "1" && !split);
       referenceSurfaces.setSconces(bedroomDetails.lights.visible && lit(s.lighting, BEDROOM));
       kitchenLights.visible =
@@ -1948,7 +1948,7 @@ const Scene = React.memo(function Scene({
       const previous = lastVisibility;
       if (previous?.deepShadows !== s.deepShadows || previous.landscape !== s.landscape)
         needsDraw = true;
-      lastVisibility = preload ? undefined : s;
+      lastVisibility = s;
       const materialsChanged =
         needsAppearance ||
         !previous ||
@@ -1966,7 +1966,7 @@ const Scene = React.memo(function Scene({
         needsDraw = true;
         needsAppearance = false;
         daylight.invalidateShadows();
-        if (materialsChanged && !preload && previous) windowLighting.invalidate();
+        if (materialsChanged && previous) windowLighting.invalidate();
         referenceSurfaces.apply(
           (id, surface) => !s.design.rooms[id]?.[surface] && (surface !== "ceiling" || s.ceilings),
         );
@@ -2047,7 +2047,7 @@ const Scene = React.memo(function Scene({
           }
         }
       }
-      if (!preload) {
+      {
         const now = performance.now() / 1000;
         const moving = doors.advance(
           Math.max(0, Math.min(0.06, now - lastDoorTime)),
@@ -2071,10 +2071,7 @@ const Scene = React.memo(function Scene({
         if (!isWalk) doorAction.hidden = true;
       }
       if (isWalk) windowLighting.bakeContacts(root, levelTwo);
-      if (preload) {
-        warmWalk();
-        return;
-      }
+      if (!programsReady(isWalk)) return;
       const redraw =
         needsDraw ||
         camera.position.distanceToSquared(lastCameraPosition) > 1e-14 ||
@@ -2093,6 +2090,11 @@ const Scene = React.memo(function Scene({
         lastCameraPosition.copy(camera.position);
         lastCameraRotation.copy(camera.quaternion);
         draw();
+        if (!painted || !el.classList.contains("ready") || el.classList.contains("preparing")) {
+          painted = true;
+          el.classList.remove("preparing");
+          el.classList.add("ready");
+        }
       } else if (previous?.labels === s.labels && previous.selected === s.selected) return;
       if (isWalk || !s.labels) {
         for (const { div } of labelNodes) div.style.visibility = "hidden";
@@ -2142,40 +2144,73 @@ const Scene = React.memo(function Scene({
       if (activeLabel) place(activeLabel);
       for (const label of labelNodes) if (label !== activeLabel) place(label);
     }
-    // Submit every visible walk mesh once, including off-camera rooms.
-    // A tiny colour pass uploads real buffers/textures, warms the PBR programs
-    // and fills the real shadow targets. Use the same output path as draw().
-    function warmWalk() {
-      const culled: THREE.Object3D[] = [];
-      const viewport = renderer.getViewport(new THREE.Vector4());
-      const target =
-        shading && latest.current.deepShadows
-          ? new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType })
-          : null;
-      try {
+    // Prepare only the current view. Never draw the entire house offscreen
+    // on startup. Poll parallel links across frames without blocking input.
+    const parallel = gl.getExtension("KHR_parallel_shader_compile");
+    const prepared = new Set<boolean>();
+    let pending: WebGLProgram[] = [];
+    let painted = false;
+    const loading = el.querySelector<HTMLElement>(".viewer-loading")!;
+    function programsReady(inside: boolean) {
+      if (!prepared.has(inside)) {
+        prepared.add(inside);
+        camera.updateMatrixWorld();
+        scene.updateMatrixWorld();
+        const frustum = new THREE.Frustum().setFromProjectionMatrix(
+          new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        );
+        const batch = new THREE.Group();
         scene.traverseVisible((o) => {
-          if (o.frustumCulled && o instanceof THREE.Mesh) {
-            culled.push(o);
-            o.frustumCulled = false;
-          }
+          if (o instanceof THREE.Mesh && (!o.frustumCulled || frustum.intersectsObject(o)))
+            batch.children.push(o);
         });
-        if (target) renderer.setRenderTarget(target);
-        else renderer.setViewport(0, 0, 2, 2);
-        renderer.render(scene, camera);
-      } finally {
-        for (const o of culled) o.frustumCulled = true;
-        renderer.setRenderTarget(null);
-        renderer.setViewport(viewport);
-        target?.dispose();
+        const prior = renderer.getRenderTarget();
+        try {
+          if (latest.current.deepShadows && shading?.target)
+            renderer.setRenderTarget(shading.target);
+          const known = new Set(renderer.info.programs);
+          renderer.compile(batch, camera, scene);
+          pending = [
+            ...pending,
+            ...(renderer.info.programs ?? []).filter((p) => !known.has(p)).map((p) => p.program),
+          ];
+          gl.flush();
+          if (pending.length) {
+            if (painted) {
+              loading.textContent = inside ? "Готовим прогулку…" : "Готовим обзор…";
+              el.classList.add("preparing");
+            }
+            needsDraw = true;
+            requestFrame();
+            return false;
+          }
+        } finally {
+          renderer.setRenderTarget(prior);
+        }
       }
+      if (!pending.length) return true;
+      // Older drivers link on the first status query. Limit synchronous
+      // queries to a single frame budget instead of waiting for every shader.
+      const deadline = performance.now() + 6;
+      while (pending.length) {
+        const p = pending[0];
+        if (parallel) {
+          if (gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR) === false) break;
+        } else gl.getProgramParameter(p, gl.LINK_STATUS);
+        pending.shift();
+        if (performance.now() >= deadline) break;
+      }
+      if (!pending.length) return true;
+
+      needsDraw = true;
+      requestFrame();
+      return false;
     }
-    renderFrame(true);
-    renderFrame(false);
     onReady(api);
-    el.classList.add("ready");
+    requestFrame();
     return () => {
       live = false;
-      el.classList.remove("ready");
+      el.classList.remove("ready", "preparing");
       cancelAnimationFrame(frame);
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", pointerDown);

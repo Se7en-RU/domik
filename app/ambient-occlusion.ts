@@ -199,6 +199,9 @@ export function createAmbientOcclusion(
 
   return {
     resize,
+    get target() {
+      return renderable ? buffer : null;
+    },
     render(walk: boolean, closestDepth = 0) {
       // When all geometry is past the existing fade, the shader produces
       // exactly 1.0 everywhere. Keep HDR, MSAA and the colour resolve.
