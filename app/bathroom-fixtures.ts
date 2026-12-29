@@ -41,6 +41,10 @@ function installation(item: Toilet, faces: RoomWallFace[]) {
           opening.id === "F2-D01" ? opening.start + 0.007 : Math.min(right, opening.start - 0.08);
       else left = Math.max(left, opening.start + opening.width + 0.08);
     }
+    // Close narrow returns against the side wall without widening across a doorway.
+    if (left <= 0.125 && !f.openings.some((o) => o.start < left)) left = 0.0001;
+    if (f.length - right <= 0.125 && !f.openings.some((o) => o.start + o.width > right))
+      right = f.length - 0.0001;
     const bowlWidth = Math.min(
       0.385,
       item.size[0],
