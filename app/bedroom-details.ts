@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import type originalSpec from "../lib/house.json";
 import { wovenFabric, nightstandOak } from "./bedroom-furniture";
 import { sconces, tvLightMap, tvStrips, wallChart } from "./bedroom-fixtures";
-import { pocketRise } from "./curtain-pockets";
+import { pocketRise, upperRails } from "./curtain-pockets";
 import { upperHeightAt } from "../lib/model.mjs";
 
 type Part = "curtain" | "bedroom-decoration" | "bedroom-ceiling-fixture";
@@ -230,7 +230,7 @@ export function createBedroomDetails(
     fabric: THREE.Material,
     phase = 0,
   ) {
-    const cols = 68;
+    const cols = Math.max(68, Math.ceil(waves * 12));
     const height = top - bottom;
     // Extra rows at the heading and hem define the doubled cloth edges.
     const levels = [
@@ -327,26 +327,29 @@ export function createBedroomDetails(
     forceSinglePass: true,
   });
   const curtainTop = ceiling(windowL, northFace) + pocketRise - 0.026;
+  const panelWidth = Math.min(0.56, (eastFace - westFace) * 0.25);
+  const panelLeft = westFace + 0.014,
+    panelRight = eastFace - 0.014;
   curtain(
     "льняная штора слева",
-    Math.max(westFace + 0.015, windowL - 0.24),
-    windowL + 0.13,
+    panelLeft,
+    panelLeft + panelWidth,
     curtainTop,
     0.09,
-    northFace + 0.207,
-    4.5,
-    0.034,
+    northFace + upperRails[1],
+    6,
+    0.019,
     olive,
   );
   curtain(
     "льняная штора справа",
-    windowR - 0.1,
-    windowR + 0.25,
+    panelRight - panelWidth,
+    panelRight,
     curtainTop,
     0.09,
-    northFace + 0.207,
-    4.6,
-    0.038,
+    northFace + upperRails[1],
+    6,
+    0.019,
     olive,
     0.4,
   );
@@ -356,7 +359,7 @@ export function createBedroomDetails(
     windowL + window.width * 0.5,
     curtainTop,
     0.13,
-    northFace + 0.15,
+    northFace + upperRails[0],
     6,
     0.019,
     sheer,
@@ -367,23 +370,11 @@ export function createBedroomDetails(
     windowR - 0.02,
     curtainTop,
     0.13,
-    northFace + 0.15,
+    northFace + upperRails[0],
     6,
     0.019,
     sheer,
     0.9,
-  );
-  box(
-    "линия света у окна",
-    (windowL + windowR) / 2,
-    curtainTop - 0.058,
-    northFace + 0.25,
-    window.width + 0.1,
-    0.011,
-    0.012,
-    quieter,
-    "bedroom-ceiling-fixture",
-    false,
   );
 
   // The shared architectural skirting now covers both of these walls.
@@ -490,29 +481,6 @@ export function createBedroomDetails(
       metal,
     );
   }
-  // Broad task light and soft backlighting use the fixture anchors above.
-  function area(
-    color: number,
-    power: number,
-    w: number,
-    h: number,
-    at: THREE.Vector3,
-    target: THREE.Vector3,
-  ) {
-    const light = new THREE.RectAreaLight(color, power, w, h);
-    light.position.copy(at);
-    light.lookAt(target);
-    lights.add(light);
-  }
-  const centre = (windowL + windowR) / 2;
-  area(
-    0xffbd77,
-    17,
-    window.width + 0.1,
-    0.08,
-    new THREE.Vector3(centre, curtainTop - 0.11, northFace + 0.25),
-    new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
-  );
   // The receiving wall uses an irradiance atlas from the same finite strips.
   // Fixtures face the wall; only a faint reflected fill should reach furniture.
   for (const z of wallSconceZ) {

@@ -1051,6 +1051,10 @@ const Scene = React.memo(function Scene({
     controls.screenSpacePanning = true;
     controls.addEventListener("change", requestFrame);
     const viewerSpec = bathDesign(officeDesign(spec));
+    // Temporarily omit the wardrobe in the viewer only, preserving the source model.
+    viewerSpec.furniture.items = viewerSpec.furniture.items.filter(
+      (item) => item.id !== "F2-FUR-GUEST-WARDROBE",
+    );
     const { root, floors, materials } = buildHouse(viewerSpec);
     batchElectrical(floors, addAsBuiltElectrical(viewerSpec, floors));
     scene.add(root);
@@ -1292,7 +1296,7 @@ const Scene = React.memo(function Scene({
     });
     floors[2].add(upperEnvelope);
     const linen = wovenFabric(false);
-    installCurtainPockets(spec, floors, linen.map);
+    const curtainLights = installCurtainPockets(spec, floors, linen.map);
     const interior = createInteriorScene(root, floors, spec);
     const officeWalls = createOfficeWalls(spec);
     floors[1].add(...officeWalls.walls);
@@ -1778,6 +1782,7 @@ const Scene = React.memo(function Scene({
         }
       });
     }
+    for (const strip of curtainLights) fixtures(strip, strip.userData.roomId);
     fixtures(bedroomDetails.lights, BEDROOM);
     const floorLamp = root.getObjectByName("F1-FUR-LAMP");
     const readingLight = floorLamp?.getObjectByProperty("isSpotLight", true);
@@ -1938,6 +1943,8 @@ const Scene = React.memo(function Scene({
       windowLighting.setWalking(isWalk);
       // Switch room fixtures with their layers.
       bedroomDetails.lights.visible = isWalk || (!isPlan && floor !== "1" && !split);
+      for (const strip of curtainLights)
+        strip.visible = bedroomDetails.lights.visible && s.ceilings;
       referenceSurfaces.setSconces(bedroomDetails.lights.visible && lit(s.lighting, BEDROOM));
       kitchenLights.visible =
         isWalk && s.furniture && !s.design.rooms["F1-KITCHEN"]?.furniture.length;
