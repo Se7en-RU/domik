@@ -327,25 +327,28 @@ export function createBedroomDetails(
     forceSinglePass: true,
   });
   const curtainTop = ceiling(windowL, northFace) + pocketRise - 0.026;
+  const panelWidth = Math.min(0.56, (eastFace - westFace) * 0.25);
+  const panelLeft = westFace + 0.014,
+    panelRight = eastFace - 0.014;
   curtain(
     "льняная штора слева",
-    Math.max(westFace + 0.015, windowL - 0.24),
-    windowL + 0.13,
+    panelLeft,
+    panelLeft + panelWidth,
     curtainTop,
     0.09,
     northFace + upperRails[1],
-    4.5,
-    0.023,
+    6,
+    0.019,
     olive,
   );
   curtain(
     "льняная штора справа",
-    windowR - 0.1,
-    eastFace - 0.014,
+    panelRight - panelWidth,
+    panelRight,
     curtainTop,
     0.09,
     northFace + upperRails[1],
-    (eastFace - windowR + 0.1) / 0.095,
+    6,
     0.019,
     olive,
     0.4,
@@ -372,18 +375,6 @@ export function createBedroomDetails(
     0.019,
     sheer,
     0.9,
-  );
-  box(
-    "линия света у окна",
-    (windowL + windowR) / 2,
-    curtainTop - 0.02,
-    northFace + 0.2,
-    window.width + 0.1,
-    0.011,
-    0.012,
-    quieter,
-    "bedroom-ceiling-fixture",
-    false,
   );
 
   // The shared architectural skirting now covers both of these walls.
@@ -490,29 +481,6 @@ export function createBedroomDetails(
       metal,
     );
   }
-  // Broad task light and soft backlighting use the fixture anchors above.
-  function area(
-    color: number,
-    power: number,
-    w: number,
-    h: number,
-    at: THREE.Vector3,
-    target: THREE.Vector3,
-  ) {
-    const light = new THREE.RectAreaLight(color, power, w, h);
-    light.position.copy(at);
-    light.lookAt(target);
-    lights.add(light);
-  }
-  const centre = (windowL + windowR) / 2;
-  area(
-    0xffbd77,
-    17,
-    window.width + 0.1,
-    0.08,
-    new THREE.Vector3(centre, curtainTop - 0.11, northFace + 0.2),
-    new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
-  );
   // The receiving wall uses an irradiance atlas from the same finite strips.
   // Fixtures face the wall; only a faint reflected fill should reach furniture.
   for (const z of wallSconceZ) {

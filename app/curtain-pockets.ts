@@ -71,6 +71,7 @@ export function installCurtainPockets(
     vertexColors: true,
   });
   const depth = 0.21;
+  const lighting: THREE.Object3D[] = [];
   const cuts: Cut[] = [];
   const p = spec.parameters;
   for (const face of roomWallFaces(spec)) {
@@ -220,6 +221,37 @@ export function installCurtainPockets(
     mesh.userData = { floor: face.floor, roomId: face.roomId, kind: "curtain-pocket" };
     mesh.receiveShadow = mesh.castShadow = true;
     floors[face.floor].add(mesh);
+    if (upper) {
+      // Follow each change of pitch with the diffuser and its light source.
+      const strip = new THREE.Group();
+      strip.userData.roomId = face.roomId;
+      strip.name = "Подсветка карниза · " + face.roomId;
+      const diffuser = new THREE.MeshStandardMaterial({
+        color: 0xfff1dc,
+        emissive: 0xffbd77,
+        emissiveIntensity: 2,
+      });
+      for (const [a, b] of spans) {
+        const from = point(a, 0.201, 0.02),
+          to = point(b, 0.201, 0.02);
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(from.distanceTo(to), 0.009, 0.01),
+          diffuser,
+        );
+        bar.position.lerpVectors(from, to, 0.5);
+        bar.rotation.z = Math.atan2(to.y - from.y, to.x - from.x);
+        bar.userData = { ...mesh.userData };
+        strip.add(bar);
+        const light = new THREE.RectAreaLight(0xffbd77, 7.5, from.distanceTo(to), 0.055);
+        light.position.copy(point((a + b) / 2, 0.22, 0.004));
+        // Orient the long axis along the rail, aiming down and towards the window.
+        light.rotation.z = bar.rotation.z;
+        light.rotateX(0.25 - (nz * Math.PI) / 2);
+        strip.add(light);
+      }
+      floors[2].add(strip);
+      lighting.push(strip);
+    }
     if (face.roomId === "F2-BED") continue; // Existing linen and sheers share the curtain layer.
     const left = Math.min(...windows.map((w) => w.start));
     const right = Math.max(...windows.map((w) => w.start + w.width));
@@ -230,19 +262,16 @@ export function installCurtainPockets(
       uv: number[] = [],
       tints: number[] = [],
       indices: number[] = [];
+    const start = upper ? 0.006 : Math.max(spans[0][0] + 0.012, nx ? 0.33 : 0);
+    const end = upper ? face.length - 0.006 : spans[0][1] - 0.012;
+    // Keep both outside hems at the ends of the rail, even for off-centre windows.
+    const overlap = Math.min((right - left) * 0.21, upper ? 0.25 : 0.49);
+    const width = Math.min((end - start) * 0.34, (end - start - (right - left)) / 2 + overlap);
+    const folds = Math.max(3, Math.round(width / 0.09));
+    const cols = folds * 12,
+      rows = 16;
     for (const side of [1, -1]) {
-      const edge = upper
-        ? side === 1
-          ? 0.006
-          : face.length - 0.006
-        : side === 1
-          ? Math.max(spans[0][0] + 0.012, nx ? 0.33 : 0)
-          : spans[0][1] - 0.012;
-      const overlap = Math.min((right - left) * 0.21, upper ? 0.25 : 0.49);
-      const width = side === 1 ? left + overlap - edge : edge - right + overlap;
-      const folds = Math.max(3, Math.round(width / 0.09));
-      const cols = folds * 12,
-        rows = 16;
+      const edge = side === 1 ? start : end;
       const first = xyz.length / 3;
       for (let j = 0; j <= rows; j++) {
         const t = j / rows;
@@ -252,12 +281,11 @@ export function installCurtainPockets(
             u * folds * 2 * Math.PI + 0.35 * Math.sin(7 * u + side) + 0.25 * t * Math.sin(14 * u);
           const fold = Math.cos(phase);
           const x = edge + side * u * width * (0.94 + 0.06 * t);
-          // Draw the cloth into the gap behind the wardrobe and lamp, and
+          // Draw the cloth into the gap behind the lamp, and
           // behind the nursery changing table. Keep it ahead of radiators.
           let d = rail + fold * (upper ? 0.016 : 0.026);
           const gather = THREE.MathUtils.smoothstep(t, 0, 0.24);
-          if (guest && (x < 0.77 || x > 3.97))
-            d = THREE.MathUtils.lerp(d, 0.017 + 0.009 * fold, gather);
+          if (guest && x > 3.97) d = THREE.MathUtils.lerp(d, 0.017 + 0.009 * fold, gather);
           if (child && x > 2.7) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
           if (child && x < 0.85) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
           const v = point(x, d, upper ? pocketRise - 0.026 : 0.003);
@@ -294,6 +322,7 @@ export function installCurtainPockets(
   }
   const slab = floors[2].getObjectByName("F2-SLAB");
   if (slab instanceof THREE.Mesh) recess(slab, cuts, -p.slabThickness);
+  return lighting;
 }
 
 function addBathBlind(

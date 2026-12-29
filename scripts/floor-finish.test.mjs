@@ -404,7 +404,15 @@ test("office paint covers both ends of each wall, leaving the door and window cl
 
 test("Curtain tracks reach the radiators downstairs and cover three complete walls upstairs", () => {
   const { root, floors } = buildHouse(spec);
-  module.exports.installCurtainPockets(spec, floors);
+  const lights = module.exports.installCurtainPockets(spec, floors);
+  assert.deepEqual(lights.map((g) => g.userData.roomId).sort(), ["F2-BED", "F2-CHILD", "F2-ROOM"]);
+  for (const strip of lights) {
+    assert.ok(strip.children.some((m) => m.isMesh && m.material.emissiveIntensity > 0));
+    assert.equal(
+      strip.children.filter((m) => m.isRectAreaLight).length,
+      strip.children.filter((m) => m.isMesh).length,
+    );
+  }
   root.updateMatrixWorld(true);
   const surfaces = floors
     .slice(1)
@@ -432,6 +440,15 @@ test("Curtain tracks reach the radiators downstairs and cover three complete wal
       );
       continue;
     }
+    const pos = pair.geometry.attributes.position;
+    const panelWidth = (offset) => {
+      const box = new THREE.Box3();
+      for (let i = offset; i < offset + pos.count / 2; i++)
+        box.expandByPoint(new THREE.Vector3().fromBufferAttribute(pos, i));
+      const size = box.getSize(new THREE.Vector3());
+      return Math.max(size.x, size.z);
+    };
+    assert.ok(Math.abs(panelWidth(0) - panelWidth(pos.count / 2)) < 0.00001, pair.name);
     pair.geometry.computeBoundingBox();
     const { min, max } = pair.geometry.boundingBox;
     assert.ok(min.y > 0 && max.y > 2);
