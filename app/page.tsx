@@ -18,6 +18,7 @@ import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
+import { bathDesign, fitUpstairsBath } from "./bathroom-fitout";
 import { installWallHungToilets } from "./bathroom-fixtures";
 import { addBaseboards } from "./baseboards";
 import { createDaylight } from "./daylight";
@@ -1037,8 +1038,9 @@ const Scene = React.memo(function Scene({
     controls.maxDistance = 110;
     controls.screenSpacePanning = true;
     controls.addEventListener("change", requestFrame);
-    const { root, floors, materials } = buildHouse(spec);
-    batchElectrical(floors, addAsBuiltElectrical(spec, floors));
+    const viewerSpec = bathDesign(spec);
+    const { root, floors, materials } = buildHouse(viewerSpec);
+    batchElectrical(floors, addAsBuiltElectrical(viewerSpec, floors));
     scene.add(root);
     const modelBounds = new THREE.Box3().setFromObject(root);
     // Keep the millimetre-thick finishes in separate depth samples even
@@ -1188,6 +1190,7 @@ const Scene = React.memo(function Scene({
     applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
     installWallHungToilets(root, spec);
+    const bath = fitUpstairsBath(floors[2], spec);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
     floors[1].add(createAsBuiltBoiler(spec));
@@ -1758,6 +1761,7 @@ const Scene = React.memo(function Scene({
     const floorLamp = root.getObjectByName("F1-FUR-LAMP");
     const readingLight = floorLamp?.getObjectByProperty("isSpotLight", true);
     if (floorLamp) fixtures(floorLamp, "F1-LIVING");
+    fixtures(bath.group, "F2-BATH");
     fixtures(office.lights, "F1-OFFICE");
     fixtures(kitchenLights, "F1-KITCHEN");
     fixtures(bedroomDetails.group, BEDROOM);
@@ -1909,6 +1913,7 @@ const Scene = React.memo(function Scene({
       if (readingLight)
         readingLight.visible =
           isWalk && s.furniture && !s.design.rooms["F1-LIVING"]?.furniture.length;
+      bath.lights.visible = isWalk && s.ceilings && floor !== "1";
       office.lights.visible = isWalk;
       office.furnitureLights.visible =
         isWalk && s.furniture && !s.design.rooms["F1-OFFICE"]?.furniture.length;
@@ -1966,7 +1971,7 @@ const Scene = React.memo(function Scene({
               ? isWalk || (floor === "all" && !split && !s.cut)
               : k === "furniture"
                 ? s.furniture && !obsolete
-                : k === "bedroom-ceiling-fixture" || k === "garage-fixture"
+                : k === "bath-track" || k === "bedroom-ceiling-fixture" || k === "garage-fixture"
                   ? s.ceilings
                   : k === "bedroom-decoration" || k === "reference-decoration"
                     ? s.furniture

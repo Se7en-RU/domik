@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { pointInPolygon } from "../lib/dimensions.mjs";
+import { createPorcelainMaterial, mapPorcelainUV } from "./porcelain.ts";
 import type spec from "../lib/house.json";
 
 type Spec = typeof spec;
@@ -235,7 +236,7 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
         geometry: THREE.BufferGeometry,
         mat: THREE.MeshStandardMaterial,
         name: string,
-        kind: "flush-door" | "flush-frame" | "door-casing",
+        kind: "flush-door" | "flush-frame" | "door-casing" | "door-lining",
       ) {
         const mesh = new THREE.Mesh(geometry, mat);
         mesh.name = name + ":" + d.id;
@@ -285,15 +286,36 @@ export function createFlushDoors(spec: Spec, floors: THREE.Group[], bindings = p
       if (d.header > 0.0005) infill(o.width, d.header, 0, o.height - d.header / 2, true);
 
       for (const side of [-1, 1]) {
-        const casing = casingProfile(
-          Math.max(d.width / 2 + gap, o.width / 2 - 0.017),
-          o.width / 2 + doorCasingOverlap,
-          d.high - o.sill + gap,
-        );
-        if (side < 0) casing.rotateY(Math.PI);
-        casing.translate(0, 0, side * (w.t / 2 + 0.001));
-        casing.applyMatrix4(framePose);
-        attach(casing, paint, "DoorCasing", "door-casing");
+        // The inner bathroom jamb meets the WC chase without a projecting casing.
+        if (d.id === "F2-D01" && side === -1) {
+          const tile = createPorcelainMaterial("bath-wall");
+          const depth = w.t - T - 0.002;
+          const half = d.width / 2 + gap;
+          for (const j of [-1, 0, 1]) {
+            const geo =
+              j === 0
+                ? new THREE.BoxGeometry(half * 2, 0.002, depth)
+                : new THREE.BoxGeometry(0.002, jambHeight, depth);
+            geo.translate(
+              j * (half + 0.0008),
+              j === 0 ? jambHeight + 0.0008 : jambHeight / 2,
+              -(T + 0.002) / 2,
+            );
+            geo.applyMatrix4(framePose);
+            const lining = attach(geo, tile, "TileReveal", "door-lining");
+            mapPorcelainUV(lining, floors[d.floor], "bath-wall");
+          }
+        } else {
+          const casing = casingProfile(
+            Math.max(d.width / 2 + gap, o.width / 2 - 0.017),
+            o.width / 2 + doorCasingOverlap,
+            d.high - o.sill + gap,
+          );
+          if (side < 0) casing.rotateY(Math.PI);
+          casing.translate(0, 0, side * (w.t / 2 + 0.001));
+          casing.applyMatrix4(framePose);
+          attach(casing, paint, "DoorCasing", "door-casing");
+        }
 
         const x = d.width - 0.064;
         const y = Math.min(1.025, height * 0.52);

@@ -4,6 +4,8 @@ import { roomWallFaces, type RoomWallFace } from "../lib/dimensions.mjs";
 
 import { createPorcelainMaterial, mapPorcelainUV } from "./porcelain";
 
+import { upperHeightAt } from "../lib/model.mjs";
+import type house from "../lib/house.json";
 type Toilet = {
   id: string;
   kind: string;
@@ -12,7 +14,7 @@ type Toilet = {
   position: number[];
   rotation?: number;
 };
-type Spec = { furniture: { items: Toilet[] } };
+type Spec = { parameters: typeof house.parameters; furniture: { items: Toilet[] } };
 
 // Design finishes only: use the measured back wall and the original nose position,
 // not a nominal WC footprint. Allow trim beside door openings and keep the window clear.
@@ -34,11 +36,11 @@ function installation(item: Toilet, faces: RoomWallFace[]) {
       right = Math.min(f.length - 0.002, center + 0.34);
     for (const opening of f.openings) {
       if (opening.sill > 1.16) continue;
-      if (opening.start > center) right = Math.min(right, opening.start - 0.08);
+      if (opening.start > center)
+        right =
+          opening.id === "F2-D01" ? opening.start + 0.007 : Math.min(right, opening.start - 0.08);
       else left = Math.max(left, opening.start + opening.width + 0.08);
     }
-    // The upstairs bath has a casing immediately to the right; select the
-    // compact bowl there without shifting its axis or encroaching on the trim.
     const bowlWidth = Math.min(
       0.385,
       item.size[0],
@@ -153,7 +155,7 @@ export function installWallHungToilets(root: THREE.Object3D, spec: Spec) {
       m.name = item.id + ":" + name;
       m.position.set(x, y, z);
       m.castShadow = m.receiveShadow = true;
-      const fixed = name === "service-chase" || name.startsWith("flush-");
+      const fixed = !["ceramic", "lid", "seat"].includes(name);
       m.userData = {
         kind: fixed ? "bathroom-installation" : "furniture",
         roomId: item.roomId,
@@ -188,24 +190,50 @@ export function installWallHungToilets(root: THREE.Object3D, spec: Spec) {
       );
     const depth = faceZ - wallZ - 0.001,
       midZ = faceZ - depth / 2,
-      height = 1.1475;
-    // Unbroken box, including its shelf: same cladding and world-grid grout
-    // alignment as the adjoining room-side wall, rather than a second tile size.
-    const chase = box(
-      "service-chase",
-      tile,
-      centerX,
-      height / 2,
-      midZ,
-      width,
-      height,
-      depth,
-      0.0015,
-    );
+      heightAt = (x: number) =>
+        floor === 1
+          ? spec.parameters.groundHeight
+          : upperHeightAt(item.position[0] + x, item.position[1], spec.parameters);
+    const left = heightAt(centerX - width / 2),
+      right = heightAt(centerX + width / 2);
+    const height = Math.min(left, right);
+    const chase = box("service-chase", tile, centerX, height / 2, midZ, width, height, depth);
+    // Trim the top to the actual roof plane. Keep both cabinet leaves rectangular.
+    const pos = chase.geometry.getAttribute("position");
+    for (let i = 0; i < pos.count; i++)
+      if (pos.getY(i) > 0) pos.setY(i, (pos.getX(i) < 0 ? left : right) - height / 2);
+    chase.geometry.computeVertexNormals();
     const floorRoot = root.getObjectByName("Floor_" + floor);
-    if (floorRoot) {
-      chase.updateWorldMatrix(true, false);
-      mapPorcelainUV(chase, floorRoot, "bath-wall");
+    if (floorRoot) mapPorcelainUV(chase, floorRoot, "bath-wall");
+    const bottom = 1.16,
+      top = Math.min(2.35, height - 0.08),
+      cy = (bottom + top) / 2;
+    const span = width - 0.048;
+    box("cabinet-reveal", recess, centerX, cy, faceZ + 0.001, span, top - bottom, 0.002);
+    const lacquer = new THREE.MeshStandardMaterial({ color: 0xe4ddce, roughness: 0.48 });
+    for (const side of [-1, 1]) {
+      box(
+        "cabinet-door-" + side,
+        lacquer,
+        centerX + (side * span) / 4,
+        cy,
+        faceZ + 0.011,
+        span / 2 - 0.004,
+        top - bottom - 0.008,
+        0.018,
+        0.002,
+      );
+      box(
+        "cabinet-pull-" + side,
+        nickel,
+        centerX + side * 0.022,
+        bottom + 0.135,
+        faceZ + 0.027,
+        0.009,
+        0.145,
+        0.016,
+        0.002,
+      );
     }
     const widthWC = fit.bowlWidth;
     const b = faceZ - 0.001,

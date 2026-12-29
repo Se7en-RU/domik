@@ -13,7 +13,9 @@ const { outputFiles } = buildSync({
     export { installWallHungToilets } from "./app/bathroom-fixtures";
     export { createFlushDoors } from "./app/flush-doors";
     export { roomWallFaces } from "./lib/dimensions.mjs";
-    export { buildHouse } from "./lib/model.mjs";
+    export {bathDesign,fitUpstairsBath} from "./app/bathroom-fitout";
+    export {detailLivingKitchenFurniture} from "./app/furniture-detail";
+    export { buildHouse,upperHeightAt } from "./lib/model.mjs";
     export { default as spec } from "./lib/house.json";`,
     resolveDir: fileURLToPath(new URL("../", import.meta.url)),
   },
@@ -68,12 +70,30 @@ test("three original WC anchors become suspended fixtures with tiled installatio
       assert.equal(part.userData.kind, movingWithFurniture ? "furniture" : "bathroom-installation");
       assert.equal(part.userData.roomId, item.roomId);
     }
+    const doors = group.children.filter((part) =>
+      part.userData.fixturePart.startsWith("cabinet-door-"),
+    );
+    assert.equal(doors.length, 2);
+    for (const door of doors) assert.ok(new THREE.Box3().setFromObject(door).min.y > button.max.y);
+    const chase = group.getObjectByName(item.id + ":service-chase");
+    const pos = chase.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(chase.matrixWorld);
+      if (p.y > floor + 0.01) {
+        const roof =
+          group.userData.floor === 1
+            ? spec.parameters.groundHeight
+            : module.exports.upperHeightAt(p.x, p.z, spec.parameters);
+        assert.ok(Math.abs(p.y - floor - roof) < 1e-5);
+      }
+    }
     const back = faces.find((f) => f.roomId === item.roomId && f.normal[1] > 0.99);
     for (const o of back.openings) {
       const doorStart = back.a[0] + o.start,
         doorEnd = doorStart + o.width;
       assert.ok(
-        all.max.x <= doorStart - 0.079 || all.min.x >= doorEnd + 0.079,
+        all.max.x <= doorStart + (o.id === "F2-D01" ? 0.00701 : -0.079) ||
+          all.min.x >= doorEnd + 0.079,
         "doorway & casing unobstructed",
       );
     }
@@ -112,9 +132,12 @@ test("upstairs WC chase clears both sides of the actual F2-D01 frame and its com
   const bounds = new THREE.Box3().setFromObject(fixture),
     chase = new THREE.Box3().setFromObject(fixture.getObjectByName("F2-FUR-BATH-WC:service-chase"));
   const casings = door.frame.children.filter((m) => m.userData.kind === "door-casing");
-  assert.equal(casings.length, 2);
-  for (const casing of casings)
-    assert.ok(new THREE.Box3().setFromObject(casing).min.x - chase.max.x > 0.034);
+  assert.equal(casings.length, 1);
+  const reveals = door.frame.children.filter((m) => m.name === "TileReveal:F2-D01");
+  assert.equal(reveals.length, 3);
+  assert.ok(reveals.every((m) => m.material.map && m.material.normalMap));
+  const edge = Math.min(...reveals.map((m) => new THREE.Box3().setFromObject(m).max.x));
+  assert.ok(Math.abs(edge - chase.max.x) < 0.001);
   const check = () =>
     door.pivot.children.forEach((m) =>
       assert.ok(!new THREE.Box3().setFromObject(m).intersectsBox(bounds)),
@@ -127,4 +150,33 @@ test("upstairs WC chase clears both sides of the actual F2-D01 frame and its com
     check();
   }
   assert.ok(Math.abs(door.angle - Math.PI / 2) < 1e-6);
+});
+
+test("upstairs bath keeps the window clear, floats the vanity and directs three heads at the basin", () => {
+  const { bathDesign, fitUpstairsBath, detailLivingKitchenFurniture } = module.exports;
+  const design = bathDesign(spec);
+  assert.deepEqual(
+    spec.electrical.items.filter((i) => !design.electrical.items.includes(i)).map((i) => i.id),
+    ["EL-F2-BATH-01", "EL-F2-BATH-02"],
+  );
+  const { root, floors } = buildHouse(design);
+  detailLivingKitchenFurniture(root);
+  const { lights, group } = fitUpstairsBath(floors[2], design);
+  root.updateMatrixWorld(true);
+  const bounds = (o) => new THREE.Box3().setFromObject(o);
+  const level = floors[2].position.y;
+  const vanity = bounds(root.getObjectByName("F2-FUR-BATH-VANITY"));
+  assert.ok(vanity.min.y - level > 0.27);
+  assert.ok(Math.abs(root.getObjectByName("F2-FUR-BATH-TOWEL-WARMER").position.y - 0.45) < 1e-5);
+  const spots = lights.children.filter((m) => m.isSpotLight);
+  assert.equal(spots.length, 3);
+  for (const light of spots)
+    assert.ok(vanity.containsPoint(light.target.getWorldPosition(new THREE.Vector3())));
+  const tub = bounds(root.getObjectByName("F2-FUR-BATH-TUB"));
+  const strips = group.children.filter((m) => m.name.startsWith("F2-BATH:strip"));
+  assert.equal(strips.length, 3);
+  for (const strip of strips)
+    assert.ok(bounds(strip).min.x > tub.max.x && bounds(strip).min.y > tub.max.y);
+  const tap = bounds(group.getObjectByName("F2-BATH:spout"));
+  assert.ok(tap.min.y > tub.max.y && tap.min.z > tub.min.z && tap.max.x < tub.max.x);
 });
