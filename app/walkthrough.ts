@@ -5,7 +5,7 @@ const RADIUS = 0.18;
 const STEP_UP = 0.24;
 const STEP_DOWN = 0.29;
 const floors = new Set(["slab", "room", "stairs", "garage-step"]);
-const blockers = new Set(["wall", "stair-wall", "window", "rail", "flush-frame"]);
+const blockers = new Set(["wall", "garage-gate", "stair-wall", "window", "rail", "flush-frame"]);
 const keys = new Set([
   "KeyW",
   "KeyA",

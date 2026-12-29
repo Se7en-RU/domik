@@ -1210,7 +1210,7 @@ const Scene = React.memo(function Scene({
     const office = createOfficeReference(spec, poster);
     const garage = createGarageReference(spec, root);
     const garageWallsFinish = createGarageWallFinish(spec);
-    floors[1].add(garageWallsFinish);
+    floors[1].add(garageWallsFinish, garage.gate);
     garage.furniture.traverse((object) => {
       if (object instanceof THREE.Mesh)
         object.userData = { floor: 1, roomId: spec.garage.roomId, kind: "reference-decoration" };
@@ -1816,7 +1816,10 @@ const Scene = React.memo(function Scene({
         };
         interior.apply(s.design);
         officeWalls.paint(officeRoom.walls);
-        doors.paint(rooms);
+        doors.paint({
+          ...rooms,
+          [spec.garage.roomId]: { walls: s.design.rooms[spec.garage.roomId]?.walls ?? OFFICE_GRAY },
+        });
         shownDesign = s.design;
         // Include user-added furniture, also when the second floor is
         // currently at its normal elevation rather than exploded.
@@ -1974,7 +1977,9 @@ const Scene = React.memo(function Scene({
         garage.furniture.visible =
           s.furniture && !s.design.rooms[spec.garage.roomId]?.furniture.length;
         garage.fixtures.visible = !isPlan;
-        garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
+        garageWallsFinish.material.color.set(
+          s.design.rooms[spec.garage.roomId]?.walls ?? OFFICE_GRAY,
+        );
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
@@ -2021,6 +2026,7 @@ const Scene = React.memo(function Scene({
             [
               "wall",
               "office-wall-finish",
+              "garage-gate",
               "garage-wall-finish",
               "flush-door",
               "flush-frame",

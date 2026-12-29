@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import { roomWallFaces } from "../lib/dimensions.mjs";
+import { layout, planSwings } from "./flush-doors";
+import { OFFICE_GRAY } from "./interior-design";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { roomInteriorPolygon, roomWallFaces } from "../lib/dimensions.mjs";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
 
@@ -54,6 +57,127 @@ function beam(group: THREE.Group, material: THREE.Material, a: XYZ, b: XYZ, radi
   return mesh;
 }
 
+const driveReach = 3.42;
+
+// Local +Z points outdoors. Use the actual, slightly skewed facade, including
+// the measured asymmetric jambs. Keep moving hardware out of the furniture layer.
+function createGate(spec: Spec) {
+  const gate = new THREE.Group();
+  const face = roomWallFaces(spec).find(
+    (f) => f.roomId === spec.garage.roomId && f.openings.some((o) => o.kind === "garage-door"),
+  );
+  const opening = face?.openings.find((o) => o.kind === "garage-door");
+  if (!face || !opening) return gate;
+  const { width: w, height: h } = opening;
+  const t = (opening.start + w / 2) / face.length;
+  gate.name = opening.id;
+  gate.position.set(
+    THREE.MathUtils.lerp(face.a[0], face.b[0], t),
+    spec.garage.floorOffset,
+    THREE.MathUtils.lerp(face.a[1], face.b[1], t),
+  );
+  gate.rotation.y = Math.atan2(-face.normal[0], -face.normal[1]);
+  const leaf = new THREE.Group(),
+    rig = new THREE.Group();
+  const white = standard(0xf5f5f2, 0.43, 0.09),
+    graphite = standard(0x60666d, 0.43, 0.12);
+  const seal = standard(0x1c1e21, 0.78),
+    steel = standard(0x919ca5, 0.38, 0.54);
+  const top = spec.garage.ceilingHeight;
+  const half = w / 2;
+  const n = 5,
+    step = (h - 0.024) / n;
+  // Continuous backing and floor seal prevent light leaking at panel joints.
+  box(leaf, seal, [0, h / 2, -0.028], [w + 0.04, h + 0.008, 0.034]);
+  for (let i = 0; i < n; i++) {
+    const y = 0.024 + (i + 0.5) * step;
+    box(leaf, graphite, [0, y, -0.008], [w + 0.024, step - 0.012, 0.014], 0.005);
+    box(leaf, white, [0, y, -0.049], [w + 0.024, step - 0.009, 0.014], 0.004);
+    if (i === 0) continue;
+    const joint = y - step / 2;
+    for (const x of [-half + 0.055, -w / 4, 0, w / 4, half - 0.055]) {
+      box(leaf, steel, [x, joint, -0.061], [0.064, 0.113, 0.009], 0.003);
+      beam(leaf, steel, [x - 0.039, joint, -0.075], [x + 0.039, joint, -0.075], 0.011);
+      for (const dy of [-0.038, 0.038])
+        box(leaf, seal, [x, joint + dy, -0.067], [0.01, 0.01, 0.004]);
+    }
+  }
+  for (const x of [half - 0.46, half - 0.24])
+    box(leaf, steel, [x, 0.42, -0.084], [0.024, 0.045, 0.06]);
+  box(leaf, graphite, [half - 0.35, 0.42, -0.115], [0.25, 0.029, 0.03], 0.008);
+
+  const trackY = h + 0.061,
+    radius = 0.245,
+    end = h + 0.36,
+    railZ = 0.08;
+  for (const side of [-1, 1]) {
+    const x = side * (half + 0.056);
+    box(leaf, steel, [x, h / 2, -0.023], [0.076, h, 0.044]);
+    box(leaf, seal, [side * (half + 0.015), h / 2, -0.04], [0.016, h, 0.069]);
+    for (let i = 1; i < n; i++) {
+      const y = 0.024 + i * step;
+      beam(leaf, steel, [side * (half - 0.055), y, -0.075], [x, y, -0.075], 0.009);
+      beam(leaf, seal, [x - 0.013, y, -railZ], [x + 0.013, y, -railZ], 0.023);
+    }
+    const bendY = trackY - radius;
+    // The channel sweeps continuously from the jamb into the overhead rail.
+    const profile = new THREE.Shape();
+    profile.absarc(0, 0, radius + 0.027, 0, Math.PI / 2, false);
+    profile.absarc(0, 0, radius - 0.027, Math.PI / 2, 0, true);
+    profile.closePath();
+    const elbow = new THREE.ExtrudeGeometry(profile, {
+      depth: 0.038,
+      bevelEnabled: false,
+      curveSegments: 12,
+    });
+    place(rig, elbow.rotateY(-Math.PI / 2), steel, [x + 0.019, bendY, -railZ - radius]);
+    box(rig, steel, [x, bendY / 2, -railZ], [0.038, bendY, 0.054]);
+    const start = railZ + radius;
+    box(rig, steel, [x, trackY, -(end + start) / 2], [0.038, 0.054, end - start]);
+    for (const d of [0.58, end - 0.09]) {
+      box(rig, steel, [x, (trackY + top) / 2, -d], [0.035, top - trackY, 0.038]);
+      box(rig, steel, [x, top - 0.012, -d], [0.18, 0.018, 0.068]);
+      beam(rig, steel, [x, trackY, -d], [x + side * 0.08, top - 0.02, -d], 0.009);
+    }
+  }
+  box(rig, steel, [0, trackY, -end], [w + 0.15, 0.036, 0.038]);
+  beam(rig, steel, [-half - 0.11, h + 0.115, -0.054], [half + 0.11, h + 0.115, -0.054], 0.024);
+  for (const side of [-1, 1]) {
+    box(rig, steel, [side * (half + 0.05), h + 0.11, -0.04], [0.094, 0.14, 0.08]);
+    beam(rig, graphite, [side * 0.22, h + 0.115, -0.054], [side * 1.14, h + 0.115, -0.054], 0.048);
+  }
+  const driveY = top - 0.068;
+  box(rig, steel, [0, driveY, -driveReach / 2], [0.055, 0.046, driveReach]);
+  box(rig, graphite, [0, top - 0.083, -driveReach], [0.29, 0.156, 0.39], 0.035);
+  box(rig, white, [0, top - 0.158, -driveReach], [0.245, 0.028, 0.245], 0.013);
+  beam(rig, steel, [0, h - 0.12, -0.06], [0, driveY, -0.4], 0.016);
+  beam(rig, seal, [0, driveY, -0.51], [0, h - 0.27, -0.51], 0.004);
+  box(rig, standard(0xb53821, 0.65), [0, h - 0.27, -0.51], [0.072, 0.026, 0.025], 0.006);
+
+  // Batch by material, separately for the door and the ceiling assembly.
+  for (const group of [leaf, rig]) {
+    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const part of group.children) {
+      if (!(part instanceof THREE.Mesh)) continue;
+      part.updateMatrix();
+      const batch = batches.get(part.material) ?? [];
+      const geo = part.geometry.applyMatrix4(part.matrix);
+      batch.push(geo.index ? geo.toNonIndexed() : geo);
+      batches.set(part.material, batch);
+    }
+    for (const [material, batch] of batches) {
+      const mesh = place(gate, mergeGeometries(batch), material, [0, 0, 0]);
+      mesh.userData = {
+        floor: 1,
+        roomId: spec.garage.roomId,
+        kind: group === leaf ? "garage-gate" : "garage-fixture",
+      };
+      mesh.name = group === leaf ? "Sectional door" : "Garage tracks and opener";
+    }
+  }
+  return gate;
+}
+
 /** One mipmapped world-space mesh instead of hundreds of grid bars. */
 function ceilingGrid(polygon: number[][], fixture: THREE.Group, y: number) {
   const n = 64;
@@ -93,17 +217,19 @@ export function createGarageReference(
   spec: Spec,
   sceneRoot?: THREE.Object3D,
 ): {
+  gate: THREE.Group;
   furniture: THREE.Group;
   fixtures: THREE.Group;
 } {
+  const gate = createGate(spec);
   const furniture = new THREE.Group();
   const fixtures = new THREE.Group();
   furniture.name = "Garage reference props";
   fixtures.name = "Garage reference finish and lights";
   const config = spec.garage;
   const room = spec.rooms.find((r) => r.id === config.roomId);
-  if (!room) return { furniture, fixtures };
-  const poly = room.polygon;
+  if (!room) return { gate, furniture, fixtures };
+  const poly = roomInteriorPolygon(room, spec);
   const y = config.floorOffset;
   const top = y + config.ceilingHeight;
   const [left, right] = [Math.min(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[0]))];
@@ -113,17 +239,22 @@ export function createGarageReference(
   );
   const shortBack = poly[config.outlineVertices.backLeft][1];
   const longBack = poly[config.outlineVertices.backRight][1];
-  if (right - left < 5.2 || front - shortBack < 5.5) return { furniture, fixtures };
+  if (right - left < 5.2 || front - shortBack < 5.5) return { gate, furniture, fixtures };
 
   ceilingGrid(poly, fixtures, top - 0.003);
   const black = standard(0x202126, 0.74, 0.26);
   const warmWhite = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.63, 1.47) });
   const ledStart = shortBack + 0.29;
-  const ledEnd = front - 0.45;
-  for (const f of [0.19, 0.5, 0.82]) {
-    const x = THREE.MathUtils.lerp(left, right, f);
-    const z = (ledStart + ledEnd) / 2;
-    const len = ledEnd - ledStart;
+  const outerEnd = front - 0.45;
+  // Leave the opener lane clear. Start beyond the rear wall projection.
+  for (const lane of [-1, 0, 1]) {
+    const edge = gate.position.x + (lane * config.gateWidth) / 2;
+    const x = lane === 0 ? edge : (edge + (lane < 0 ? left : right)) / 2;
+    const ledEnd = lane === 0 ? front - driveReach - 0.35 : outerEnd;
+    const start =
+      lane === 0 ? Math.max(ledStart, poly[config.wallProjection.vertices[1]][1] + 0.24) : ledStart;
+    const z = (start + ledEnd) / 2;
+    const len = ledEnd - start;
     box(fixtures, black, [x, top - 0.028, z], [0.059, 0.049, len + 0.025], 0, false);
     box(fixtures, warmWhite, [x, top - 0.054, z], [0.033, 0.009, len], 0, false);
     const fill = new THREE.RectAreaLight(0xffefd8, 5.7, 0.21, len);
@@ -132,7 +263,7 @@ export function createGarageReference(
     fixtures.add(fill);
   }
   const bounce = new THREE.PointLight(0xd4e1f4, 10.5, 5.5, 2);
-  bounce.position.set((left + right) / 2, y + 1.05, (ledStart + ledEnd) / 2);
+  bounce.position.set((left + right) / 2, y + 1.05, (ledStart + outerEnd) / 2);
   fixtures.add(bounce);
 
   // Skirting follows the solid right wall; no new material over door or gate.
@@ -236,13 +367,18 @@ export function createGarageReference(
       ),
     );
   furniture.add(slots);
-  return { furniture, fixtures };
+  return { gate, furniture, fixtures };
 }
 
 // Paint only the measured garage side of each wall. Some continuous sides
 // are built from both house and garage meshes with different default finishes.
 export function createGarageWallFinish(spec: Spec) {
   const { floorOffset: bottom, ceilingHeight, roomId, connectionOpeningId } = spec.garage;
+  // Match the finished head, including the infill above the boiler door.
+  const wall = spec.walls.find((w) => w.openings?.some((o) => o.id === connectionOpeningId));
+  const opening = wall?.openings?.find((o) => o.id === connectionOpeningId);
+  const swing = planSwings[connectionOpeningId];
+  const header = wall && opening && swing ? (layout(wall, opening, swing)?.header ?? 0) : 0;
   const positions: number[] = [];
   const top = bottom + ceilingHeight;
   const inset = 0.0015;
@@ -263,12 +399,12 @@ export function createGarageWallFinish(spec: Spec) {
       if (b - a < 0.0001 || y1 - y0 < 0.0001) return;
       quad(point(a, y0), point(b, y0), point(b, y1), point(a, y1));
     };
-    let end = 0;
+    let end = -inset;
     for (const o of [...face.openings].sort((a, b) => a.start - b.start)) {
       panel(end, o.start, bottom, top);
       const later = o.start + o.width,
         sill = bottom + o.sill,
-        lintel = sill + o.height;
+        lintel = sill + o.height - (o.id === connectionOpeningId ? header : 0);
       panel(o.start, later, bottom, sill);
       panel(o.start, later, lintel, top);
       if (o.id === connectionOpeningId) {
@@ -299,13 +435,13 @@ export function createGarageWallFinish(spec: Spec) {
       }
       end = later;
     }
-    panel(end, face.length, bottom, top);
+    panel(end, face.length + inset, bottom, top);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({
-    color: 0xeeeeeb,
+    color: OFFICE_GRAY,
     roughness: 0.94,
     side: THREE.DoubleSide,
     transparent: false,
