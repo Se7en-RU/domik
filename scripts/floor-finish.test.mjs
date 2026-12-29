@@ -402,7 +402,7 @@ test("office paint covers both ends of each wall, leaving the door and window cl
   assert.equal(sample(1, 1, 7, 0, 0, -1), "29354a");
 });
 
-test("Curtain recesses span only kitchen-living windows downstairs and three complete walls upstairs", () => {
+test("Curtain tracks reach the radiators downstairs and cover three complete walls upstairs", () => {
   const { root, floors } = buildHouse(spec);
   module.exports.installCurtainPockets(spec, floors);
   root.updateMatrixWorld(true);
@@ -418,14 +418,26 @@ test("Curtain recesses span only kitchen-living windows downstairs and three com
     "F1-KITCHEN",
     "F1-LIVING",
     "F1-LIVING",
+    "F2-BATH",
     "F2-CHILD",
     "F2-ROOM",
   ]);
   for (const pair of pairs) {
+    if (pair.userData.roomId === "F2-BATH") {
+      assert.ok(pair.isInstancedMesh && pair.count > 40);
+      const bounds = new THREE.Box3().setFromObject(pair);
+      assert.ok(bounds.min.x > 6.82 && bounds.max.x < 7.695);
+      assert.ok(
+        bounds.min.y >= floors[2].position.y + 0.84 && bounds.max.y < floors[2].position.y + 2.51,
+      );
+      continue;
+    }
     pair.geometry.computeBoundingBox();
     const { min, max } = pair.geometry.boundingBox;
     assert.ok(min.y > 0 && max.y > 2);
     if (pair.userData.roomId === "F1-KITCHEN") assert.ok(max.x < 8.1);
+    if (pair.userData.floor === 2)
+      assert.ok(min.x < 0.01 && max.x > (pair.userData.roomId === "F2-ROOM" ? 5.1 : 3.22));
   }
   const pockets = surfaces.filter((m) => m.userData.kind === "curtain-pocket");
   assert.deepEqual(pockets.map((m) => m.userData.roomId).sort(), [
@@ -440,10 +452,16 @@ test("Curtain recesses span only kitchen-living windows downstairs and three com
     const windows = face.openings.filter((o) => o.kind === "window");
     if (!windows.length || !pockets.some((m) => m.userData.roomId === face.roomId)) continue;
     const [nx, nz] = face.normal;
-    for (let s = 0.03; s < face.length; s += 0.06) {
+    for (let s = 0.031; s < face.length; s += 0.06) {
       const expected =
         face.floor === 2 ||
-        windows.some((o) => o.id !== "F1-WIN04" && s > o.start && s < o.start + o.width);
+        windows.some((o) => {
+          if (o.id === "F1-WIN01") return s > 0.09;
+          if (o.id === "F1-WIN02") return s > 1.625 && s < 4.595;
+          // The long perpendicular track also crosses this ray near the corner.
+          if (o.id === "F1-WIN03") return (s > 0.175 && s < 1.885) || (s > 3.917 && s < 4.033);
+          return false;
+        });
       const origin = new THREE.Vector3(
         face.a[0] + nz * s + nx * 0.18,
         floors[face.floor].position.y + 1,

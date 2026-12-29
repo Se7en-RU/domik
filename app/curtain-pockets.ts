@@ -4,7 +4,8 @@ import { upperHeightAt } from "../lib/model.mjs";
 import type model from "../lib/house.json";
 import { clipAxis } from "./bedroom-surfaces";
 
-export const pocketRise = 0.115;
+export const pocketRise = 0.065;
+export const upperRails = [0.122, 0.18] as const;
 type V = THREE.Vector3;
 type Cut = { lo: V; hi: V; room: string };
 
@@ -69,12 +70,24 @@ export function installCurtainPockets(
     roughness: 1,
     vertexColors: true,
   });
-  const depth = 0.26;
+  const depth = 0.21;
   const cuts: Cut[] = [];
   const p = spec.parameters;
   for (const face of roomWallFaces(spec)) {
     const windows = face.openings.filter((o) => o.kind === "window" && o.id !== "F1-WIN04");
     if (!windows.length) continue;
+    if (face.roomId === "F2-BATH") {
+      const o = windows[0];
+      addBathBlind(
+        floors[2],
+        face.a[0] - o.start - o.width / 2,
+        face.a[1],
+        o.width,
+        o.sill,
+        o.height,
+      );
+      continue;
+    }
     const upper = face.floor === 2;
     const rooms = upper ? ["F2-CHILD", "F2-BED", "F2-ROOM"] : ["F1-LIVING", "F1-KITCHEN"];
     if (!rooms.includes(face.roomId)) continue;
@@ -124,9 +137,26 @@ export function installCurtainPockets(
       }
     } else {
       for (const o of windows) {
-        const end = o.start + o.width;
-        spans.push([o.start, end]);
-        const a = point(o.start, 0.122, 0),
+        // Project the far edge of the adjacent radiator onto this wall.
+        const heater = spec.furniture.items.find(
+          (i) =>
+            i.id === (nx ? "F1-RAD03" : face.roomId === "F1-KITCHEN" ? "F1-RAD02" : "F1-RAD01"),
+        );
+        const start = heater
+          ? Math.max(
+              0,
+              (heater.position[0] - face.a[0]) * nz -
+                (heater.position[1] - face.a[1]) * nx -
+                heater.size[0] / 2,
+            )
+          : o.start;
+        // Leave the kitchen cabinets and the TV clear.
+        const end = Math.min(
+          face.length,
+          o.start + o.width + (nx ? 0.15 : face.roomId === "F1-KITCHEN" ? 0.05 : 0.41),
+        );
+        spans.push([start, end]);
+        const a = point(start, 0.122, 0),
           b = point(end, 0.238, 0);
         cuts.push({ room: face.roomId, lo: a.clone().min(b), hi: a.clone().max(b) });
       }
@@ -161,7 +191,7 @@ export function installCurtainPockets(
       // Two channels with recessed slots and narrow retaining lips.
       const finish = upper ? 0xd9d5cf : 0x33363b;
       const lip = upper ? rise - 0.026 : 0.002;
-      for (const center of upper ? [0.15, 0.207] : [0.154, 0.206]) {
+      for (const center of upper ? upperRails : [0.154, 0.206]) {
         faceStrip(center - 0.007, rise - 0.002, center + 0.007, rise - 0.002, 0x101114);
         for (const sign of [-1, 1]) {
           const edge = center + sign * 0.019,
@@ -195,22 +225,24 @@ export function installCurtainPockets(
     const right = Math.max(...windows.map((w) => w.start + w.width));
     const child = face.roomId === "F2-CHILD";
     const guest = face.roomId === "F2-ROOM";
-    // Use the inner rail behind the changing table. Gather the guest panels
-    // between the wardrobe and desk, and clear of the standing lamp.
-    const rail = child ? 0.15 : upper ? 0.207 : 0.206;
-    const width = Math.min(0.51, (right - left) * 0.21);
-    const folds = Math.max(3, Math.round(width / 0.08));
-    const cols = folds * 12,
-      rows = 12;
+    const rail = upper ? upperRails[1] : 0.206;
     const xyz: number[] = [],
       uv: number[] = [],
       tints: number[] = [],
       indices: number[] = [];
     for (const side of [1, -1]) {
-      const edge =
-        side === 1
-          ? Math.max(0.02, left + (child ? -0.11 : guest ? -0.29 : 0.018))
-          : Math.min(face.length - 0.02, right + (guest ? -0.11 : child ? 0.14 : -0.018));
+      const edge = upper
+        ? side === 1
+          ? 0.006
+          : face.length - 0.006
+        : side === 1
+          ? Math.max(spans[0][0] + 0.012, nx ? 0.33 : 0)
+          : spans[0][1] - 0.012;
+      const overlap = Math.min((right - left) * 0.21, upper ? 0.25 : 0.49);
+      const width = side === 1 ? left + overlap - edge : edge - right + overlap;
+      const folds = Math.max(3, Math.round(width / 0.09));
+      const cols = folds * 12,
+        rows = 16;
       const first = xyz.length / 3;
       for (let j = 0; j <= rows; j++) {
         const t = j / rows;
@@ -220,11 +252,15 @@ export function installCurtainPockets(
             u * folds * 2 * Math.PI + 0.35 * Math.sin(7 * u + side) + 0.25 * t * Math.sin(14 * u);
           const fold = Math.cos(phase);
           const x = edge + side * u * width * (0.94 + 0.06 * t);
-          const v = point(
-            x,
-            rail + fold * (0.016 + 0.015 * t) + 0.006 * Math.sin(Math.PI * t),
-            upper ? pocketRise - 0.026 : 0.003,
-          );
+          // Draw the cloth into the gap behind the wardrobe and lamp, and
+          // behind the nursery changing table. Keep it ahead of radiators.
+          let d = rail + fold * (upper ? 0.016 : 0.026);
+          const gather = THREE.MathUtils.smoothstep(t, 0, 0.24);
+          if (guest && (x < 0.77 || x > 3.97))
+            d = THREE.MathUtils.lerp(d, 0.017 + 0.009 * fold, gather);
+          if (child && x > 2.7) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
+          if (child && x < 0.85) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
+          const v = point(x, d, upper ? pocketRise - 0.026 : 0.003);
           const top = v.y;
           const bottom = 0.045 + 0.007 * Math.sin(phase + 0.3);
           xyz.push(v.x, THREE.MathUtils.lerp(top, bottom, t), v.z);
@@ -258,4 +294,42 @@ export function installCurtainPockets(
   }
   const slab = floors[2].getObjectByName("F2-SLAB");
   if (slab instanceof THREE.Mesh) recess(slab, cuts, -p.slabThickness);
+}
+
+function addBathBlind(
+  floor: THREE.Group,
+  x: number,
+  z: number,
+  width: number,
+  sill: number,
+  height: number,
+) {
+  const count = Math.ceil((height - 0.09) / 0.035);
+  const blind = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(),
+    new THREE.MeshStandardMaterial({ color: 0xf7f6f1, roughness: 0.6 }),
+    count + 4,
+  );
+  const part = new THREE.Object3D();
+  const top = sill + height - 0.015;
+  let index = 0;
+  function bar(dx: number, y: number, d: number, w: number, h: number, b: number, tilt = 0) {
+    part.position.set(dx, y, d);
+    part.scale.set(w, h, b);
+    part.rotation.x = tilt;
+    part.updateMatrix();
+    blind.setMatrixAt(index++, part.matrix);
+  }
+  bar(0, top - 0.021, 0, width - 0.026, 0.042, 0.054);
+  const pitch = (height - 0.09) / count;
+  for (let i = 0; i < count; i++)
+    bar(0, top - 0.042 - (i + 0.5) * pitch, 0, width - 0.032, 0.003, 0.049, -0.76);
+  bar(0, sill + 0.022, 0, width - 0.028, 0.022, 0.048);
+  for (const sign of [-1, 1])
+    bar(sign * (width / 2 - 0.117), sill + height / 2, -0.019, 0.005, height - 0.05, 0.003);
+  blind.position.set(x, 0, z + 0.045);
+  blind.name = "Ванная · белые горизонтальные жалюзи";
+  blind.userData = { floor: 2, roomId: "F2-BATH", kind: "curtain" };
+  blind.castShadow = blind.receiveShadow = true;
+  floor.add(blind);
 }

@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import type originalSpec from "../lib/house.json";
 import { wovenFabric, nightstandOak } from "./bedroom-furniture";
 import { sconces, tvLightMap, tvStrips, wallChart } from "./bedroom-fixtures";
-import { pocketRise } from "./curtain-pockets";
+import { pocketRise, upperRails } from "./curtain-pockets";
 import { upperHeightAt } from "../lib/model.mjs";
 
 type Part = "curtain" | "bedroom-decoration" | "bedroom-ceiling-fixture";
@@ -230,7 +230,7 @@ export function createBedroomDetails(
     fabric: THREE.Material,
     phase = 0,
   ) {
-    const cols = 68;
+    const cols = Math.max(68, Math.ceil(waves * 12));
     const height = top - bottom;
     // Extra rows at the heading and hem define the doubled cloth edges.
     const levels = [
@@ -333,20 +333,20 @@ export function createBedroomDetails(
     windowL + 0.13,
     curtainTop,
     0.09,
-    northFace + 0.207,
+    northFace + upperRails[1],
     4.5,
-    0.034,
+    0.023,
     olive,
   );
   curtain(
     "льняная штора справа",
     windowR - 0.1,
-    windowR + 0.25,
+    eastFace - 0.014,
     curtainTop,
     0.09,
-    northFace + 0.207,
-    4.6,
-    0.038,
+    northFace + upperRails[1],
+    (eastFace - windowR + 0.1) / 0.095,
+    0.019,
     olive,
     0.4,
   );
@@ -356,7 +356,7 @@ export function createBedroomDetails(
     windowL + window.width * 0.5,
     curtainTop,
     0.13,
-    northFace + 0.15,
+    northFace + upperRails[0],
     6,
     0.019,
     sheer,
@@ -367,7 +367,7 @@ export function createBedroomDetails(
     windowR - 0.02,
     curtainTop,
     0.13,
-    northFace + 0.15,
+    northFace + upperRails[0],
     6,
     0.019,
     sheer,
@@ -376,8 +376,8 @@ export function createBedroomDetails(
   box(
     "линия света у окна",
     (windowL + windowR) / 2,
-    curtainTop - 0.058,
-    northFace + 0.25,
+    curtainTop - 0.02,
+    northFace + 0.2,
     window.width + 0.1,
     0.011,
     0.012,
@@ -510,7 +510,7 @@ export function createBedroomDetails(
     17,
     window.width + 0.1,
     0.08,
-    new THREE.Vector3(centre, curtainTop - 0.11, northFace + 0.25),
+    new THREE.Vector3(centre, curtainTop - 0.11, northFace + 0.2),
     new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
   );
   // The receiving wall uses an irradiance atlas from the same finite strips.
