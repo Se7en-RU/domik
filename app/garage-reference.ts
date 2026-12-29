@@ -278,16 +278,6 @@ export function createGarageReference(
   bounce.position.set((left + right) / 2, y + 1.05, (ledStart + outerEnd) / 2);
   fixtures.add(bounce);
 
-  // Skirting follows the solid right wall; no new material over door or gate.
-  const skirt = standard(0x949498, 0.86);
-  box(
-    fixtures,
-    skirt,
-    [right - 0.012, y + 0.066, (front + longBack) / 2],
-    [0.021, 0.132, front - longBack - 0.03],
-    0,
-    false,
-  );
   const rack = spec.furniture.items.find((item) => item.id === "F1-GARAGE-TOOL-RACK");
   const tool = standard(0x3e4148, 0.78);
   const grips = standard(0x6a6e71, 0.54, 0.4);

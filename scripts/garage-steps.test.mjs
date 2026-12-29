@@ -10,6 +10,7 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `
   export {createGarageReference,createGarageWallFinish} from "./app/garage-reference";
+  export {createReferenceSurfaces} from "./app/bedroom-surfaces";
   export {addGarageSteps} from "./app/garage-steps";
   export {garageStepLayout} from "./app/garage-step-layout.mjs";
   export {createWalkthrough} from "./app/walkthrough";
@@ -53,7 +54,18 @@ test("garage stair uses opening, grade difference and garage-side tile, not room
   assert.equal(root.getObjectByName("Boiler to garage steps"), undefined);
   const group = addGarageSteps(spec, floors[1]);
   const tread = group.children.find((o) => o.userData.kind === "garage-step");
+  const surfaces = mod.exports.createReferenceSurfaces(root, spec);
+  surfaces.apply(() => true);
+  const floor = root.getObjectByName("Reference finish layer: F1-GARAGE").children[0];
   assert.ok(tread.material.map && tread.material.normalMap);
+  for (const part of group.children) assert.equal(part.material, floor.material);
+  const { position, normal, uv } = tread.geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    if (normal.getY(i) < 0.9) continue;
+    const p = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(tread.matrix);
+    close(uv.getX(i), p.x / 1.5);
+    close(uv.getY(i), p.z / 1.5);
+  }
   const bounds = new THREE.Box3().setFromObject(tread);
   close(bounds.max.y, -0.164);
   close(bounds.min.y, -0.338);
