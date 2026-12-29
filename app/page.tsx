@@ -38,7 +38,7 @@ import {
   officeDesign,
   finishOfficeRadiator,
 } from "./office-reference";
-import { createGarageReference, createGarageWallFinish } from "./garage-reference";
+import { createGarageReference, createGarageWallFinish, GARAGE_GRAPHITE } from "./garage-reference";
 import {
   addAsBuiltElectrical,
   batchElectrical,
@@ -1810,16 +1810,16 @@ const Scene = React.memo(function Scene({
       }
       if (shownDesign !== s.design) {
         const officeRoom = s.design.rooms["F1-OFFICE"] ?? { furniture: [] };
+        const garageColor = s.design.rooms[spec.garage.roomId]?.walls ?? GARAGE_GRAPHITE;
         const rooms = {
           ...s.design.rooms,
+          [spec.garage.roomId]: { walls: garageColor },
           "F1-OFFICE": { ...officeRoom, walls: officeRoom.walls ?? OFFICE_GRAY },
         };
         interior.apply(s.design);
         officeWalls.paint(officeRoom.walls);
-        doors.paint({
-          ...rooms,
-          [spec.garage.roomId]: { walls: s.design.rooms[spec.garage.roomId]?.walls ?? OFFICE_GRAY },
-        });
+        garageWallsFinish.material.color.set(garageColor);
+        doors.paint(rooms);
         shownDesign = s.design;
         // Include user-added furniture, also when the second floor is
         // currently at its normal elevation rather than exploded.
@@ -1977,9 +1977,6 @@ const Scene = React.memo(function Scene({
         garage.furniture.visible =
           s.furniture && !s.design.rooms[spec.garage.roomId]?.furniture.length;
         garage.fixtures.visible = !isPlan;
-        garageWallsFinish.material.color.set(
-          s.design.rooms[spec.garage.roomId]?.walls ?? OFFICE_GRAY,
-        );
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;

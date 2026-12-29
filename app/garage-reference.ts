@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { layout, planSwings } from "./flush-doors";
-import { OFFICE_GRAY } from "./interior-design";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { roomInteriorPolygon, roomWallFaces } from "../lib/dimensions.mjs";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type originalSpec from "../lib/house.json";
+
+export const GARAGE_GRAPHITE = "#606469";
 
 type Spec = typeof originalSpec;
 type XYZ = [number, number, number];
@@ -58,6 +59,7 @@ function beam(group: THREE.Group, material: THREE.Material, a: XYZ, b: XYZ, radi
 }
 
 const driveReach = 3.42;
+const trackReach = (height: number) => height + 0.36;
 
 // Local +Z points outdoors. Use the actual, slightly skewed facade, including
 // the measured asymmetric jambs. Keep moving hardware out of the furniture layer.
@@ -108,7 +110,7 @@ function createGate(spec: Spec) {
 
   const trackY = h + 0.061,
     radius = 0.245,
-    end = h + 0.36,
+    end = trackReach(h),
     railZ = 0.08;
   for (const side of [-1, 1]) {
     const x = side * (half + 0.056);
@@ -246,22 +248,32 @@ export function createGarageReference(
   const warmWhite = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.63, 1.47) });
   const ledStart = shortBack + 0.29;
   const outerEnd = front - 0.45;
-  // Leave the opener lane clear. Start beyond the rear wall projection.
-  for (const lane of [-1, 0, 1]) {
-    const edge = gate.position.x + (lane * config.gateWidth) / 2;
-    const x = lane === 0 ? edge : (edge + (lane < 0 ? left : right)) / 2;
-    const ledEnd = lane === 0 ? front - driveReach - 0.35 : outerEnd;
-    const start =
-      lane === 0 ? Math.max(ledStart, poly[config.wallProjection.vertices[1]][1] + 0.24) : ledStart;
-    const z = (start + ledEnd) / 2;
-    const len = ledEnd - start;
+  function strip(x: number, start: number, end: number) {
+    const z = (start + end) / 2;
+    const len = end - start;
     box(fixtures, black, [x, top - 0.028, z], [0.059, 0.049, len + 0.025], 0, false);
     box(fixtures, warmWhite, [x, top - 0.054, z], [0.033, 0.009, len], 0, false);
-    const fill = new THREE.RectAreaLight(0xffefd8, 5.7, 0.21, len);
-    fill.position.set(x, top - 0.067, z);
+  }
+  // One area light per line, even when the crossbar splits its diffuser.
+  function line(x: number, start: number, end: number, crossbar?: number) {
+    if (crossbar === undefined) strip(x, start, end);
+    else {
+      strip(x, start, crossbar - 0.12);
+      strip(x, crossbar + 0.12, end);
+    }
+    const fill = new THREE.RectAreaLight(0xffefd8, 5.7, 0.21, end - start);
+    fill.position.set(x, top - 0.067, (start + end) / 2);
     fill.rotation.x = -Math.PI / 2;
     fixtures.add(fill);
   }
+  const crossbar = gate.position.z - trackReach(config.gateHeight);
+  for (const side of [-1, 1]) {
+    const edge = gate.position.x + (side * config.gateWidth) / 2;
+    line((edge + (side < 0 ? left : right)) / 2, ledStart, outerEnd);
+    line(gate.position.x + side * config.gateWidth * 0.21, ledStart, outerEnd, crossbar);
+  }
+  const rearStart = Math.max(ledStart, poly[config.wallProjection.vertices[1]][1] + 0.24);
+  line(gate.position.x, rearStart, front - driveReach - 0.35);
   const bounce = new THREE.PointLight(0xd4e1f4, 10.5, 5.5, 2);
   bounce.position.set((left + right) / 2, y + 1.05, (ledStart + outerEnd) / 2);
   fixtures.add(bounce);
@@ -441,7 +453,7 @@ export function createGarageWallFinish(spec: Spec) {
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({
-    color: OFFICE_GRAY,
+    color: GARAGE_GRAPHITE,
     roughness: 0.94,
     side: THREE.DoubleSide,
     transparent: false,

@@ -154,7 +154,14 @@ test("garage panels cover the opening from both sides and ceiling strips clear t
     }
   }
   const strips = fixtures.children.filter((m) => m.material?.isMeshBasicMaterial);
-  assert.equal(strips.length, 3);
+  const lights = fixtures.children.filter((o) => o.isRectAreaLight);
+  assert.equal(lights.length, 5);
+  const central = lights.filter(
+    (o) => Math.abs(o.position.x - gate.position.x) < spec.garage.gateWidth / 2 && o.height > 5,
+  );
+  assert.equal(central.length, 2);
+  close((central[0].position.x + central[1].position.x) / 2, gate.position.x);
+  assert.equal(strips.length, 7);
   for (const strip of strips) {
     const zone = new THREE.Box3().setFromObject(strip).expandByScalar(0.04);
     zone.min.y = spec.garage.floorOffset;
@@ -175,7 +182,7 @@ test("finished garage returns meet the floor, ceiling grid and boiler door heade
   const { root } = buildHouse(spec);
   const { fixtures } = mod.exports.createGarageReference(spec);
   const finish = mod.exports.createGarageWallFinish(spec);
-  assert.equal(finish.material.color.getHex(), 0x888785);
+  assert.equal(finish.material.color.getHex(), 0x606469);
   const probe = new THREE.Raycaster(new THREE.Vector3(8.84, 1, 8.2), new THREE.Vector3(0, -1, 0));
   assert.ok(probe.intersectObject(root.getObjectByName("F1-GARAGE"))[0]);
   fixtures.updateMatrixWorld(true);
