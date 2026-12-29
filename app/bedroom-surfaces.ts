@@ -239,7 +239,7 @@ function limewashTextures() {
   };
 }
 
-function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: boolean) {
+export function clipAxis(poly: THREE.Vector3[], axis: "x" | "z", bound: number, lower: boolean) {
   const clipped: THREE.Vector3[] = [];
   for (let i = 0; i < poly.length; i++) {
     const current = poly[i],
