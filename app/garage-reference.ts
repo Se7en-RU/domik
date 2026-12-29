@@ -231,6 +231,14 @@ export function createGarageReference(
   const config = spec.garage;
   const room = spec.rooms.find((r) => r.id === config.roomId);
   if (!room) return { gate, furniture, fixtures };
+  for (const item of spec.furniture.items) {
+    if (item.roomId !== config.roomId || !item.kind.startsWith("radiator-")) continue;
+    const radiator = sceneRoot?.getObjectByName(item.id);
+    if (!radiator) continue;
+    const height = (item.elevation ?? 0) + 0.05;
+    radiator.position.y = config.floorOffset + height;
+    radiator.userData.resolvedElevation = height;
+  }
   const poly = roomInteriorPolygon(room, spec);
   const y = config.floorOffset;
   const top = y + config.ceilingHeight;
@@ -246,36 +254,29 @@ export function createGarageReference(
   ceilingGrid(poly, fixtures, top - 0.003);
   const black = standard(0x202126, 0.74, 0.26);
   const warmWhite = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.63, 1.47) });
-  const ledStart = shortBack + 0.29;
-  const outerEnd = front - 0.45;
-  function strip(x: number, start: number, end: number) {
-    const z = (start + end) / 2;
-    const len = end - start;
-    box(fixtures, black, [x, top - 0.028, z], [0.059, 0.049, len + 0.025], 0, false);
-    box(fixtures, warmWhite, [x, top - 0.054, z], [0.033, 0.009, len], 0, false);
-  }
-  // One area light per line, even when the crossbar splits its diffuser.
-  function line(x: number, start: number, end: number, crossbar?: number) {
-    if (crossbar === undefined) strip(x, start, end);
-    else {
-      strip(x, start, crossbar - 0.12);
-      strip(x, crossbar + 0.12, end);
+  // Three equal pairs straddle the drive. A common break clears the skewed crossbar.
+  const ledStart = Math.max(shortBack + 0.29, poly[config.wallProjection.vertices[1]][1] + 0.24);
+  const ledEnd = front - 0.45;
+  const crossbar = gate.position.z - trackReach(config.gateHeight);
+  const pitch = Math.min(gate.position.x - left, right - gate.position.x) / 3;
+  for (let i = 0; i < 6; i++) {
+    const x = gate.position.x + (i - 2.5) * pitch;
+    for (const [a, b] of [
+      [ledStart, crossbar - 0.12],
+      [crossbar + 0.12, ledEnd],
+    ]) {
+      const z = (a + b) / 2,
+        len = b - a;
+      box(fixtures, black, [x, top - 0.028, z], [0.059, 0.049, len + 0.025], 0, false);
+      box(fixtures, warmWhite, [x, top - 0.054, z], [0.033, 0.009, len], 0, false);
     }
-    const fill = new THREE.RectAreaLight(0xffefd8, 5.7, 0.21, end - start);
-    fill.position.set(x, top - 0.067, (start + end) / 2);
+    const fill = new THREE.RectAreaLight(0xffefd8, 5.7, 0.21, ledEnd - ledStart);
+    fill.position.set(x, top - 0.067, (ledStart + ledEnd) / 2);
     fill.rotation.x = -Math.PI / 2;
     fixtures.add(fill);
   }
-  const crossbar = gate.position.z - trackReach(config.gateHeight);
-  for (const side of [-1, 1]) {
-    const edge = gate.position.x + (side * config.gateWidth) / 2;
-    line((edge + (side < 0 ? left : right)) / 2, ledStart, outerEnd);
-    line(gate.position.x + side * config.gateWidth * 0.21, ledStart, outerEnd, crossbar);
-  }
-  const rearStart = Math.max(ledStart, poly[config.wallProjection.vertices[1]][1] + 0.24);
-  line(gate.position.x, rearStart, front - driveReach - 0.35);
   const bounce = new THREE.PointLight(0xd4e1f4, 10.5, 5.5, 2);
-  bounce.position.set((left + right) / 2, y + 1.05, (ledStart + outerEnd) / 2);
+  bounce.position.set((left + right) / 2, y + 1.05, (ledStart + ledEnd) / 2);
   fixtures.add(bounce);
 
   const rack = spec.furniture.items.find((item) => item.id === "F1-GARAGE-TOOL-RACK");

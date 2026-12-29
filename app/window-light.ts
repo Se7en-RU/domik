@@ -122,7 +122,13 @@ export function createWindowLighting(
   // r180 evaluates the complete BRDF even outside the range of a light.
   // Skip those evaluations and limit finite fixtures in surface space.
   // Falloff depends only on the surface, never the eye or the active room.
+  // Keep the LTC calculation in a loop. Expanding it once per area light
+  // multiplies shader compilation work for every material in walk mode.
   const localLights = THREE.ShaderChunk.lights_fragment_begin
+    .replace(
+      /#pragma unroll_loop_start\s*(for \( int i = 0; i < NUM_RECT_AREA_LIGHTS;[\s\S]*?)#pragma unroll_loop_end/,
+      "$1",
+    )
     .replaceAll("RE_Direct( directLight,", "if (directLight.visible) RE_Direct( directLight,")
     .replace(
       "RE_Direct_RectArea( rectAreaLight,",
@@ -131,6 +137,26 @@ export function createWindowLighting(
       if (any(greaterThan(rectAreaLight.color, vec3(0.0))))
         RE_Direct_RectArea( rectAreaLight,`,
     );
+  // Three sorts shadow casters first. Only their sampler indices need
+  // compile-time constants. Preserve the stock path for projected light maps.
+  const compactLights = localLights.replace(
+    /#pragma unroll_loop_start\s+for \( int i = 0; i < NUM_(SPOT|POINT)_LIGHTS;[\s\S]*?#pragma unroll_loop_end/g,
+    (loop, type: string) => {
+      const count = "NUM_" + type + "_LIGHTS",
+        shadows = "NUM_" + type + "_LIGHT_SHADOWS";
+      const light = type === "POINT" ? "pointLight" : "spotLight";
+      const getInfo = type === "POINT" ? "getPointLightInfo" : "getSpotLightInfo";
+      return (
+        loop.replace(count, shadows) +
+        `
+      for(int i=${shadows}; i<${count}; ++i){
+        ${getInfo}(${light}s[i],geometryPosition,directLight);
+        if(directLight.visible) RE_Direct(directLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+      }
+      `
+      );
+    },
+  );
   const installed = new WeakSet<THREE.Material>();
   function attach(mat: THREE.MeshStandardMaterial, floor: boolean) {
     if (installed.has(mat)) return;
@@ -161,9 +187,14 @@ export function createWindowLighting(
         uniform highp sampler3D windowField,floorBounce;
         uniform vec3 fieldOrigin,fieldScale;
       ` +
-        shader.fragmentShader.replace("#include <lights_fragment_begin>", localLights).replace(
-          "#include <lights_fragment_end>",
-          `
+        shader.fragmentShader
+          .replace(
+            "#include <lights_fragment_begin>",
+            shader.numSpotLightMaps ? localLights : compactLights,
+          )
+          .replace(
+            "#include <lights_fragment_end>",
+            `
         #include <lights_fragment_end>
         {
           vec3 worldP=cameraPosition - vViewPosition * mat3(viewMatrix);
@@ -223,7 +254,7 @@ export function createWindowLighting(
           }
         }
       `,
-        );
+          );
     };
     mat.needsUpdate = true;
   }
