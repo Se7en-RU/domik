@@ -32,6 +32,7 @@ export type RoomDesign = {
 };
 export type InteriorDesign = { version: 1; rooms: Record<string, RoomDesign> };
 export type DesignRoom = { id: string; name?: string; polygon: readonly (readonly number[])[] };
+export const OFFICE_GRAY = "#888785";
 export const EMPTY_DESIGN: InteriorDesign = { version: 1, rooms: {} };
 export const DESIGN_STORAGE_KEY = "domik-interior-v1";
 const EPS = 1e-8;

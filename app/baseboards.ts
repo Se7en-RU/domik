@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { roomWallFaces, type Point, type RoomWallFace } from "../lib/dimensions.mjs";
 import { doorCasingOverlap, planSwings } from "./flush-doors";
 import type model from "../lib/house.json";
+import { OFFICE_GRAY } from "./interior-design";
 import { wetWall } from "./porcelain";
 
 type Spec = typeof model;
@@ -110,10 +111,16 @@ export function baseboardRuns(spec: Spec): Run[] {
 /** Viewer finish only. Two opaque draw calls for the whole house, no light or collider. */
 export function addBaseboards(spec: Spec, floors: THREE.Group[]) {
   const batches = new Map<number, number[]>();
+  const colors = new Map<number, number[]>();
+  const enamel = new THREE.Color(0xf3f1ec);
+  const office = new THREE.Color(OFFICE_GRAY);
   for (const r of baseboardRuns(spec)) {
     const floor = r.face.floor;
     const vertices = batches.get(floor) ?? [];
     batches.set(floor, vertices);
+    const tints = colors.get(floor) ?? [];
+    colors.set(floor, tints);
+    const tint = r.face.roomId === "F1-OFFICE" ? office : enamel;
     const { height, depth, bevel } = profile;
     // Bottom slips under the render-only 12 mm floor skin, not on top of it.
     // The top rear edge slips just into the wall so it also meets thin paint overlays.
@@ -139,6 +146,7 @@ export function addBaseboards(spec: Spec, floors: THREE.Group[]) {
     const ccw = r.axis[0] * r.face.normal[1] - r.axis[1] * r.face.normal[0] > 0;
     const tri = (a: V, b: V, c: V) => {
       vertices.push(...a, ...(ccw ? b : c), ...(ccw ? c : b));
+      for (let i = 0; i < 3; i++) tints.push(tint.r, tint.g, tint.b);
     };
     // Sweep only visible surfaces: painted face, eased arris and top return.
     for (let i = 0; i < 3; i++) {
@@ -156,10 +164,11 @@ export function addBaseboards(spec: Spec, floors: THREE.Group[]) {
   for (const [floor, vertices] of batches) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors.get(floor)!, 3));
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     const material = new THREE.MeshStandardMaterial({
-      color: 0xf3f1ec,
+      vertexColors: true,
       roughness: 0.76,
       metalness: 0,
     });

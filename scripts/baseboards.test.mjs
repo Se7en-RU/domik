@@ -76,7 +76,12 @@ test("skirting is present at the actual floor level in dry rooms only, not over 
     if (r.hi - r.lo < 0.04) continue;
     const hits = visibleRunAt(r.face, (r.lo + r.hi) / 2);
     assert.ok(hits.length, r.face.id + " must have an outward-facing profile");
-    assert.equal(hits[0].object.material.color.getHex(), 0xf3f1ec);
+    const { object, face } = hits[0];
+    const colour = new THREE.Color().fromBufferAttribute(object.geometry.attributes.color, face.a);
+    assert.equal(
+      colour.multiply(object.material.color).getHex(),
+      r.face.roomId === "F1-OFFICE" ? 0x888785 : 0xf3f1ec,
+    );
   }
   for (const m of meshes) assert.ok(!m.castShadow && m.receiveShadow && !m.material.transparent);
 });

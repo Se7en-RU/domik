@@ -48,6 +48,7 @@ import { lit, times, type Lighting } from "./sun";
 import {
   DESIGN_STORAGE_KEY,
   EMPTY_DESIGN,
+  OFFICE_GRAY,
   parseInteriorDesign,
   type InteriorDesign,
 } from "./interior-design";
@@ -1801,8 +1802,13 @@ const Scene = React.memo(function Scene({
         needsDraw = true;
       }
       if (shownDesign !== s.design) {
-        interior.apply(s.design);
-        doors.paint(s.design.rooms);
+        const officeRoom = s.design.rooms["F1-OFFICE"] ?? { furniture: [] };
+        const rooms = {
+          ...s.design.rooms,
+          "F1-OFFICE": { ...officeRoom, walls: officeRoom.walls ?? OFFICE_GRAY },
+        };
+        interior.apply({ ...s.design, rooms });
+        doors.paint(rooms);
         shownDesign = s.design;
         // Include user-added furniture, also when the second floor is
         // currently at its normal elevation rather than exploded.
@@ -1924,6 +1930,7 @@ const Scene = React.memo(function Scene({
       chandelier.light.visible = isWalk && s.ceilings;
       bath.lights.visible = isWalk && s.ceilings && floor !== "1";
       office.lights.visible = isWalk;
+      office.ceilingLights.visible = s.ceilings;
       office.furnitureLights.visible =
         isWalk && s.furniture && !s.design.rooms["F1-OFFICE"]?.furniture.length;
       for (const light of garageLights) light.visible = isWalk;
@@ -1980,7 +1987,8 @@ const Scene = React.memo(function Scene({
               ? isWalk || (floor === "all" && !split && !s.cut)
               : k === "furniture"
                 ? s.furniture && !obsolete
-                : k === "stair-pendant" ||
+                : k === "office-ceiling-fixture" ||
+                    k === "stair-pendant" ||
                     k === "bath-track" ||
                     k === "bedroom-ceiling-fixture" ||
                     k === "garage-fixture"
@@ -1991,7 +1999,6 @@ const Scene = React.memo(function Scene({
                       ? s.equipment
                       : (showElectrical ??
                         (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
-          if (o === office.accent && s.design.rooms["F1-OFFICE"]?.walls) o.visible = false;
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
           windowLighting.attach(mat, k === "room" || k === "floor-finish");

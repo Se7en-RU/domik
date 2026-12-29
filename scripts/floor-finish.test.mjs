@@ -332,3 +332,27 @@ test("office desk reaches both returns and the window, with the heater behind th
   assert.equal(print.material.map, poster);
   assert.ok(print.geometry.attributes.normal.getX(0) < -0.99);
 });
+
+test("office spots centre on the clear span and worktop meets the fixed panel beyond the glass", () => {
+  const { furniture, ceilingLights, finishes } = module.exports.createOfficeReference(
+    spec,
+    new THREE.Texture(),
+  );
+  const spots = ceilingLights.children.filter((o) => o.isSpotLight);
+  assert.equal(spots.length, 6);
+  const centres = new Set(
+    spots.map(({ position: p }) => [p.x, p.z].map((x) => x.toFixed(4)).join("/")),
+  );
+  for (const x of [1.4325, 2.2325])
+    for (const z of [7.3725, 8.4875, 9.6025])
+      assert.ok(centres.has(x.toFixed(4) + "/" + z.toFixed(4)));
+  const bounds = (mesh) => new THREE.Box3().setFromObject(mesh);
+  const panel = bounds(furniture.getObjectByName("Кабинет · глухая секция у стола"));
+  const desk = bounds(furniture.getObjectByName("Кабинет · столешница-подоконник"));
+  assert.ok(Math.abs(panel.max.x - desk.min.x) < eps && panel.min.z < desk.min.z - 0.05);
+  const doors = furniture.children.filter((m) => m.material.transparent && bounds(m).max.x < 0.6);
+  assert.equal(doors.length, 5);
+  assert.ok(doors.every((m) => bounds(m).max.z < panel.min.z));
+  const blinds = finishes.getObjectByName("Кабинет · чёрные жалюзи");
+  assert.equal(blinds.material.color.getHex(), 0x17181a);
+});
