@@ -18,6 +18,7 @@ import { walkVerticalFov } from "./walk-settings.mjs";
 import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
+import { stairChandelier } from "./stair-chandelier";
 import { bathDesign, fitUpstairsBath } from "./bathroom-fitout";
 import { installWallHungToilets } from "./bathroom-fixtures";
 import { addBaseboards } from "./baseboards";
@@ -1190,6 +1191,8 @@ const Scene = React.memo(function Scene({
     applyStairWallWash(root, spec);
     detailLivingKitchenFurniture(root);
     installWallHungToilets(root, spec);
+    const chandelier = stairChandelier(spec);
+    floors[2].add(chandelier.fixture);
     const bath = fitUpstairsBath(floors[2], spec);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
@@ -1761,6 +1764,7 @@ const Scene = React.memo(function Scene({
     const floorLamp = root.getObjectByName("F1-FUR-LAMP");
     const readingLight = floorLamp?.getObjectByProperty("isSpotLight", true);
     if (floorLamp) fixtures(floorLamp, "F1-LIVING");
+    fixtures(chandelier.fixture, "F2-STAIR");
     fixtures(bath.group, "F2-BATH");
     fixtures(office.lights, "F1-OFFICE");
     fixtures(kitchenLights, "F1-KITCHEN");
@@ -1913,6 +1917,7 @@ const Scene = React.memo(function Scene({
       if (readingLight)
         readingLight.visible =
           isWalk && s.furniture && !s.design.rooms["F1-LIVING"]?.furniture.length;
+      chandelier.light.visible = isWalk && s.ceilings;
       bath.lights.visible = isWalk && s.ceilings && floor !== "1";
       office.lights.visible = isWalk;
       office.furnitureLights.visible =
@@ -1971,7 +1976,10 @@ const Scene = React.memo(function Scene({
               ? isWalk || (floor === "all" && !split && !s.cut)
               : k === "furniture"
                 ? s.furniture && !obsolete
-                : k === "bath-track" || k === "bedroom-ceiling-fixture" || k === "garage-fixture"
+                : k === "stair-pendant" ||
+                    k === "bath-track" ||
+                    k === "bedroom-ceiling-fixture" ||
+                    k === "garage-fixture"
                   ? s.ceilings
                   : k === "bedroom-decoration" || k === "reference-decoration"
                     ? s.furniture

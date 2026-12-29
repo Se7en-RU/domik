@@ -10,6 +10,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
+    export { stairChandelier } from "./app/stair-chandelier";
     export { installWallHungToilets } from "./app/bathroom-fixtures";
     export { createFlushDoors } from "./app/flush-doors";
     export { roomWallFaces } from "./lib/dimensions.mjs";
@@ -70,6 +71,10 @@ test("three original WC anchors become suspended fixtures with tiled installatio
       assert.equal(part.userData.kind, movingWithFurniture ? "furniture" : "bathroom-installation");
       assert.equal(part.userData.roomId, item.roomId);
     }
+    assert.ok(
+      Math.min(tile.min.x - minX, maxX - tile.max.x) < 0.001,
+      "no slot beside the service chase",
+    );
     const doors = group.children.filter((part) =>
       part.userData.fixturePart.startsWith("cabinet-door-"),
     );
@@ -166,12 +171,28 @@ test("upstairs bath keeps the window clear, floats the vanity and directs three 
   const bounds = (o) => new THREE.Box3().setFromObject(o);
   const level = floors[2].position.y;
   const vanity = bounds(root.getObjectByName("F2-FUR-BATH-VANITY"));
-  assert.ok(vanity.min.y - level > 0.27);
+  for (const item of design.furniture.items.filter((it) => it.kind === "vanity")) {
+    const anchor = root.getObjectByName(item.id);
+    assert.ok(
+      Math.abs(bounds(anchor).min.y - floors[anchor.userData.floor].position.y - 0.285) < 1e-5,
+      item.id,
+    );
+  }
+  const rail = bounds(group.getObjectByName("F2-BATH:rail"));
+  for (const x of [rail.min.x, rail.max.x]) {
+    assert.equal(
+      module.exports.upperHeightAt(x, rail.min.z, spec.parameters),
+      spec.parameters.upperHeight,
+    );
+    assert.ok(Math.abs(rail.max.y - level - spec.parameters.upperHeight) < 1e-5);
+  }
   assert.ok(Math.abs(root.getObjectByName("F2-FUR-BATH-TOWEL-WARMER").position.y - 0.45) < 1e-5);
   const spots = lights.children.filter((m) => m.isSpotLight);
   assert.equal(spots.length, 3);
-  for (const light of spots)
+  for (const light of spots) {
     assert.ok(vanity.containsPoint(light.target.getWorldPosition(new THREE.Vector3())));
+    assert.ok(light.position.distanceTo(light.target.position) < light.distance);
+  }
   const tub = bounds(root.getObjectByName("F2-FUR-BATH-TUB"));
   const strips = group.children.filter((m) => m.name.startsWith("F2-BATH:strip"));
   assert.equal(strips.length, 3);
@@ -179,4 +200,38 @@ test("upstairs bath keeps the window clear, floats the vanity and directs three 
     assert.ok(bounds(strip).min.x > tub.max.x && bounds(strip).min.y > tub.max.y);
   const tap = bounds(group.getObjectByName("F2-BATH:spout"));
   assert.ok(tap.min.y > tub.max.y && tap.min.z > tub.min.z && tap.max.x < tub.max.x);
+});
+
+test("pendant canopy fits the flat stair ceiling and the tubes clear the stair flights", () => {
+  const { root, floors } = buildHouse(spec);
+  const { fixture } = module.exports.stairChandelier(spec);
+  floors[2].add(fixture);
+  root.updateMatrixWorld(true);
+  const frame = new THREE.Box3().setFromObject(fixture);
+  const level = floors[2].position.y;
+  assert.ok(
+    Math.abs(
+      frame.max.y - level - module.exports.upperHeightAt(frame.min.x, frame.min.z, spec.parameters),
+    ) < 1e-5,
+  );
+  const steps = [];
+  root.traverse((o) => {
+    if (o.isMesh && o.userData.kind === "stairs") steps.push(new THREE.Box3().setFromObject(o));
+  });
+  assert.ok(steps.length >= 20);
+  const glass = fixture.getObjectByName("Opal tubes");
+  const vertices = glass.geometry.attributes.position;
+  const point = new THREE.Vector3();
+  for (let i = 0; i < vertices.count; i++) {
+    point.fromBufferAttribute(vertices, i).applyMatrix4(glass.matrixWorld);
+    for (const step of steps) {
+      if (
+        point.x >= step.min.x &&
+        point.x <= step.max.x &&
+        point.z >= step.min.z &&
+        point.z <= step.max.z
+      )
+        assert.ok(point.y - step.max.y > 2.1);
+    }
+  }
 });

@@ -500,9 +500,7 @@ function vanity(parent: THREE.Group, w: number, h: number, d: number) {
   const graphite = mat(0x393638, 0.42, 0.48);
   const ceramic = mat(0xf6f5ef, 0.22);
   const oak = mat(0xbf966d, 0.68);
-  const suspended = parent.name === "F2-FUR-BATH-VANITY";
-  const base = suspended ? 0.285 : 0.075;
-  if (!suspended) box(graphite, 0, 0.038, 0, w - 0.09, 0.076, d - 0.1, 0.004);
+  const base = 0.285;
   box(
     oak,
     0,

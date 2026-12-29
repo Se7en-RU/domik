@@ -180,11 +180,18 @@ export function fitUpstairsBath(floor: THREE.Object3D, spec: typeof house) {
   put("spout", new THREE.TubeGeometry(path, 24, 0.014, 16), metal, 0, 0, 0);
   cylinder("aerator", black, 0.011, at(tapX, 0.24, tapY - 0.052), at(tapX, 0.24, tapY - 0.055));
 
-  const railX = wall - 0.72;
-  const start = Math.min(...room.polygon.map((p) => p[1])) + 0.08,
+  // Put the rail on the flat strip between the partition and the roof break.
+  const p = spec.parameters;
+  const fold =
+    p.upperMainWidth -
+    ((p.upperHeight - p.rightKneeHeight) * p.rightSlopeRun) /
+      (p.technicalUpperHeight - p.rightKneeHeight);
+  const partition = Math.min(...room.polygon.map((pt) => pt[0]));
+  const railX = fold - (fold - partition) * 0.28;
+  // Clear the full-height WC enclosure by 6 cm.
+  const start = Math.min(...room.polygon.map((pt) => pt[1])) + 0.24,
     end = rear - 0.08;
-  const slope = Math.atan2(ceiling(railX + 0.01) - ceiling(railX - 0.01), 0.02);
-  const railY = ceiling(railX) - 0.019 / Math.cos(slope);
+  const railY = p.upperHeight - 0.019;
   put(
     "rail",
     new THREE.BoxGeometry(0.045, 0.038, end - start),
@@ -193,7 +200,7 @@ export function fitUpstairsBath(floor: THREE.Object3D, spec: typeof house) {
     railY,
     (start + end) / 2,
     true,
-  ).rotation.z = slope;
+  );
   for (const s of [-1, 0, 1]) {
     const mount = new THREE.Vector3(railX, railY, vanity.position[1] + s * 0.69);
     const head = mount.clone().addScaledVector(up, -0.096);
@@ -207,7 +214,7 @@ export function fitUpstairsBath(floor: THREE.Object3D, spec: typeof house) {
     cylinder("stem", black, 0.013, mount, head, true);
     cylinder("spot", black, 0.041, head, lens, true);
     cylinder("lens", led, 0.034, lens, lens.clone().addScaledVector(dir, 0.002), true);
-    const spot = new THREE.SpotLight(0xffe4c4, 2.4, 2.1, 0.42, 0.76, 2);
+    const spot = new THREE.SpotLight(0xffe4c4, 6.8, 3.55, 0.32, 0.76, 2);
     spot.position.copy(lens);
     spot.target.position.copy(target);
     lights.add(spot, spot.target);
