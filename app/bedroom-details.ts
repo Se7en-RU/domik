@@ -4,9 +4,10 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import type originalSpec from "../lib/house.json";
 import { wovenFabric, nightstandOak } from "./bedroom-furniture";
 import { sconces, tvLightMap, tvStrips, wallChart } from "./bedroom-fixtures";
+import { pocketRise } from "./curtain-pockets";
 import { upperHeightAt } from "../lib/model.mjs";
 
-type Part = "bedroom-decoration" | "bedroom-ceiling-fixture";
+type Part = "curtain" | "bedroom-decoration" | "bedroom-ceiling-fixture";
 const textureColors = [0x987052, 0x9f7756, 0xab7e58, 0x8e674a, 0xa17351] as const;
 
 export function createBedroomDetails(
@@ -273,7 +274,12 @@ export function createBedroomDetails(
         uv.push(u * (end - start) * 1.32, (1 - t) * height);
         positions.push(
           THREE.MathUtils.lerp(start, end, u) + Math.sin(u * 15 + phase) * t * 0.012,
-          THREE.MathUtils.lerp(top, bottom, t) + Math.sin(u * 25 + phase) * t * 0.024,
+          THREE.MathUtils.lerp(
+            Math.min(top, ceiling(THREE.MathUtils.lerp(start, end, u), base) + pocketRise - 0.026),
+            bottom,
+            t,
+          ) +
+            Math.sin(u * 25 + phase) * t * 0.024,
           base +
             fold * amplitude * (0.65 + t * 0.37) +
             0.012 * Math.sin(Math.PI * t) +
@@ -292,7 +298,7 @@ export function createBedroomDetails(
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    return mesh(name, geo, fabric, undefined, !fabric.transparent);
+    return mesh(name, geo, fabric, "curtain", !fabric.transparent);
   }
   const olive = new THREE.MeshPhysicalMaterial({
     ...linen,
@@ -320,14 +326,14 @@ export function createBedroomDetails(
     depthWrite: false,
     forceSinglePass: true,
   });
-  const curtainTop = Math.min(2.76, ceiling(windowR + 0.14, northFace + 0.2) - 0.095);
+  const curtainTop = ceiling(windowL, northFace) + pocketRise - 0.026;
   curtain(
     "льняная штора слева",
-    windowL - 0.24,
+    Math.max(westFace + 0.015, windowL - 0.24),
     windowL + 0.13,
     curtainTop,
     0.09,
-    northFace + 0.24,
+    northFace + 0.207,
     4.5,
     0.034,
     olive,
@@ -338,7 +344,7 @@ export function createBedroomDetails(
     windowR + 0.25,
     curtainTop,
     0.09,
-    northFace + 0.24,
+    northFace + 0.207,
     4.6,
     0.038,
     olive,
@@ -348,9 +354,9 @@ export function createBedroomDetails(
     "тюль слева",
     windowL + 0.02,
     windowL + window.width * 0.5,
-    curtainTop - 0.036,
+    curtainTop,
     0.13,
-    northFace + 0.183,
+    northFace + 0.15,
     6,
     0.019,
     sheer,
@@ -359,30 +365,19 @@ export function createBedroomDetails(
     "тюль справа",
     windowR - window.width * 0.5,
     windowR - 0.02,
-    curtainTop - 0.036,
+    curtainTop,
     0.13,
-    northFace + 0.183,
+    northFace + 0.15,
     6,
     0.019,
     sheer,
     0.9,
   );
   box(
-    "скрытый карниз",
-    (windowL + windowR) / 2,
-    curtainTop + 0.018,
-    northFace + 0.235,
-    window.width + 0.35,
-    0.042,
-    0.052,
-    metal,
-    "bedroom-ceiling-fixture",
-  );
-  box(
     "линия света у окна",
     (windowL + windowR) / 2,
-    curtainTop - 0.007,
-    northFace + 0.298,
+    curtainTop - 0.058,
+    northFace + 0.25,
     window.width + 0.1,
     0.011,
     0.012,
@@ -515,7 +510,7 @@ export function createBedroomDetails(
     17,
     window.width + 0.1,
     0.08,
-    new THREE.Vector3(centre, curtainTop - 0.03, northFace + 0.34),
+    new THREE.Vector3(centre, curtainTop - 0.11, northFace + 0.25),
     new THREE.Vector3(centre, curtainTop - 0.46, northFace + 0.11),
   );
   // The receiving wall uses an irradiance atlas from the same finite strips.

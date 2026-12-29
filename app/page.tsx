@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { buildHouse, polygonArea, upperHeightAt } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
+import { installCurtainPockets } from "./curtain-pockets";
 import { addGarageSteps } from "./garage-steps";
 import { createWalkthrough } from "./walkthrough";
 import {
@@ -71,6 +72,7 @@ import {
   stairDividerTop,
 } from "../lib/layout.mjs";
 import {
+  Blinds,
   Box,
   Layers3,
   ChevronRight,
@@ -909,6 +911,7 @@ const Scene = React.memo(function Scene({
   split,
   ceilings,
   furniture,
+  curtains,
   lighting,
   equipment,
   electrical,
@@ -932,6 +935,7 @@ const Scene = React.memo(function Scene({
   split: boolean;
   ceilings: boolean;
   furniture: boolean;
+  curtains: boolean;
   lighting: Lighting;
   equipment: boolean;
   electrical: boolean;
@@ -961,6 +965,7 @@ const Scene = React.memo(function Scene({
     split,
     ceilings,
     furniture,
+    curtains,
     lighting,
     equipment,
     electrical,
@@ -1286,12 +1291,13 @@ const Scene = React.memo(function Scene({
       if (object instanceof THREE.Mesh) configureHouseMaterial(object, undefined, "plaster");
     });
     floors[2].add(upperEnvelope);
+    const linen = wovenFabric(false);
+    installCurtainPockets(spec, floors, linen.map);
     const interior = createInteriorScene(root, floors, spec);
     const officeWalls = createOfficeWalls(spec);
     floors[1].add(...officeWalls.walls);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
-    const linen = wovenFabric(false),
-      grain = nightstandOak();
+    const grain = nightstandOak();
     const bedroomFurniture = createBedroomFurniture(spec, linen, grain);
     const bedroomDetails = createBedroomDetails(spec, linen, grain);
     floors[2].add(bedroomFurniture, bedroomDetails.group, bedroomDetails.lights);
@@ -1952,6 +1958,7 @@ const Scene = React.memo(function Scene({
       const materialsChanged =
         needsAppearance ||
         !previous ||
+        previous.curtains !== s.curtains ||
         previous.furniture !== s.furniture ||
         previous.equipment !== s.equipment ||
         previous.ceilings !== s.ceilings ||
@@ -1995,20 +2002,23 @@ const Scene = React.memo(function Scene({
             onFloor &&
             (k === "stair-wall-plaster"
               ? isWalk || (floor === "all" && !split && !s.cut)
-              : k === "furniture"
-                ? s.furniture && !obsolete
-                : k === "office-ceiling-fixture" ||
-                    k === "stair-pendant" ||
-                    k === "bath-track" ||
-                    k === "bedroom-ceiling-fixture" ||
-                    k === "garage-fixture"
-                  ? s.ceilings
-                  : k === "bedroom-decoration" || k === "reference-decoration"
-                    ? s.furniture
-                    : k === "equipment" || k === "observed-equipment"
-                      ? s.equipment
-                      : (showElectrical ??
-                        (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
+              : k === "curtain"
+                ? s.curtains && !isPlan
+                : k === "furniture"
+                  ? s.furniture && !obsolete
+                  : k === "curtain-pocket" ||
+                      k === "office-ceiling-fixture" ||
+                      k === "stair-pendant" ||
+                      k === "bath-track" ||
+                      k === "bedroom-ceiling-fixture" ||
+                      k === "garage-fixture"
+                    ? s.ceilings
+                    : k === "bedroom-decoration" || k === "reference-decoration"
+                      ? s.furniture
+                      : k === "equipment" || k === "observed-equipment"
+                        ? s.equipment
+                        : (showElectrical ??
+                          (k === "ceiling" ? s.ceilings : k === "window" ? s.windows : true)));
           const mat = o.material;
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
           windowLighting.attach(mat, k === "room" || k === "floor-finish");
@@ -2276,6 +2286,7 @@ export default function Home() {
     [view, setView] = useState<View>("orbit"),
     [split, setSplit] = useState(true),
     [ceilingPreference, setCeilings] = useState<boolean | null>(null),
+    [curtains, setCurtains] = useState(true),
     [furniture, setFurniture] = useState(true),
     [equipment, setEquipment] = useState(true),
     [electrical, setElectrical] = useState(true),
@@ -2625,6 +2636,7 @@ export default function Home() {
               floor={floor}
               view={view}
               split={split}
+              curtains={curtains}
               furniture={furniture}
               lighting={lighting}
               equipment={equipment}
@@ -2808,6 +2820,7 @@ export default function Home() {
               <h2 className="eyebrow" id="display-layers-heading">
                 Отображение
               </h2>
+              {toggle(curtains, setCurtains, <Blinds size={17} />, "Шторы")}
               {toggle(furniture, setFurniture, <Box size={17} />, "Мебель")}
               {toggle(equipment, setEquipment, <Settings2 size={17} />, "Радиаторы и оборудование")}
               {toggle(ceilings, setCeilings, <Layers3 size={17} />, "Потолки и скосы")}

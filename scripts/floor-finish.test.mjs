@@ -10,6 +10,7 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `
       export {createOfficeWalls,officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
+      export { installCurtainPockets } from "./app/curtain-pockets";
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
       export { floorSeams } from "./app/floor-seams";
@@ -399,4 +400,64 @@ test("office paint covers both ends of each wall, leaving the door and window cl
   assert.equal(sample(1, 1, 7, 0, 0, -1), "456789");
   paint();
   assert.equal(sample(1, 1, 7, 0, 0, -1), "29354a");
+});
+
+test("Curtain recesses span only kitchen-living windows downstairs and three complete walls upstairs", () => {
+  const { root, floors } = buildHouse(spec);
+  module.exports.installCurtainPockets(spec, floors);
+  root.updateMatrixWorld(true);
+  const surfaces = floors
+    .slice(1)
+    .flatMap((f) => f.children)
+    .filter((m) => m.name === "F2-SLAB" || ["ceiling", "curtain-pocket"].includes(m.userData.kind));
+  const pairs = floors
+    .slice(1)
+    .flatMap((f) => f.children)
+    .filter((m) => m.userData.kind === "curtain");
+  assert.deepEqual(pairs.map((m) => m.userData.roomId).sort(), [
+    "F1-KITCHEN",
+    "F1-LIVING",
+    "F1-LIVING",
+    "F2-CHILD",
+    "F2-ROOM",
+  ]);
+  for (const pair of pairs) {
+    pair.geometry.computeBoundingBox();
+    const { min, max } = pair.geometry.boundingBox;
+    assert.ok(min.y > 0 && max.y > 2);
+    if (pair.userData.roomId === "F1-KITCHEN") assert.ok(max.x < 8.1);
+  }
+  const pockets = surfaces.filter((m) => m.userData.kind === "curtain-pocket");
+  assert.deepEqual(pockets.map((m) => m.userData.roomId).sort(), [
+    "F1-KITCHEN",
+    "F1-LIVING",
+    "F1-LIVING",
+    "F2-BED",
+    "F2-CHILD",
+    "F2-ROOM",
+  ]);
+  for (const face of module.exports.roomWallFaces(spec)) {
+    const windows = face.openings.filter((o) => o.kind === "window");
+    if (!windows.length || !pockets.some((m) => m.userData.roomId === face.roomId)) continue;
+    const [nx, nz] = face.normal;
+    for (let s = 0.03; s < face.length; s += 0.06) {
+      const expected =
+        face.floor === 2 ||
+        windows.some((o) => o.id !== "F1-WIN04" && s > o.start && s < o.start + o.width);
+      const origin = new THREE.Vector3(
+        face.a[0] + nz * s + nx * 0.18,
+        floors[face.floor].position.y + 1,
+        face.a[1] - nx * s + nz * 0.18,
+      );
+      const [hit] = new THREE.Raycaster(origin, new THREE.Vector3(0, 1, 0)).intersectObjects(
+        surfaces,
+        false,
+      );
+      assert.equal(
+        hit?.object.userData.kind,
+        expected ? "curtain-pocket" : "ceiling",
+        face.roomId + " at " + s,
+      );
+    }
+  }
 });
