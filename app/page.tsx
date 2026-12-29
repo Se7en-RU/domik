@@ -32,7 +32,12 @@ import { createBedroomFurniture, wovenFabric, nightstandOak } from "./bedroom-fu
 import { createReferenceSurfaces } from "./bedroom-surfaces";
 import { createBedroomDetails } from "./bedroom-details";
 import { applyKitchenReference } from "./kitchen-reference";
-import { createOfficeReference, officeDesign, finishOfficeRadiator } from "./office-reference";
+import {
+  createOfficeReference,
+  createOfficeWalls,
+  officeDesign,
+  finishOfficeRadiator,
+} from "./office-reference";
 import { createGarageReference, createGarageWallFinish } from "./garage-reference";
 import {
   addAsBuiltElectrical,
@@ -1282,6 +1287,8 @@ const Scene = React.memo(function Scene({
     });
     floors[2].add(upperEnvelope);
     const interior = createInteriorScene(root, floors, spec);
+    const officeWalls = createOfficeWalls(spec);
+    floors[1].add(...officeWalls.walls);
     const referenceSurfaces = createReferenceSurfaces(root, spec);
     const linen = wovenFabric(false),
       grain = nightstandOak();
@@ -1807,7 +1814,8 @@ const Scene = React.memo(function Scene({
           ...s.design.rooms,
           "F1-OFFICE": { ...officeRoom, walls: officeRoom.walls ?? OFFICE_GRAY },
         };
-        interior.apply({ ...s.design, rooms });
+        interior.apply(s.design);
+        officeWalls.paint(officeRoom.walls);
         doors.paint(rooms);
         shownDesign = s.design;
         // Include user-added furniture, also when the second floor is
@@ -2012,6 +2020,7 @@ const Scene = React.memo(function Scene({
             s.cut &&
             [
               "wall",
+              "office-wall-finish",
               "garage-wall-finish",
               "flush-door",
               "flush-frame",
