@@ -9,7 +9,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
-      export {officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
+      export {createOfficeWalls,officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
       export { floorSeams } from "./app/floor-seams";
@@ -355,4 +355,48 @@ test("office spots centre on the clear span and worktop meets the fixed panel be
   assert.ok(doors.every((m) => bounds(m).max.z < panel.min.z));
   const blinds = finishes.getObjectByName("Кабинет · чёрные жалюзи");
   assert.equal(blinds.material.color.getHex(), 0x17181a);
+});
+
+test("office paint covers both ends of each wall, leaving the door and window clear", () => {
+  const { walls, paint } = module.exports.createOfficeWalls(spec);
+  const sample = (x, y, z, dx, dy, dz) => {
+    const probe = new THREE.Raycaster(
+      new THREE.Vector3(x, y, z),
+      new THREE.Vector3(dx, dy, dz),
+      0,
+      0.15,
+    );
+    return probe.intersectObjects(walls)[0]?.object.material.color.getHexString();
+  };
+  for (const face of module.exports.roomWallFaces(spec).filter((f) => f.roomId === "F1-OFFICE")) {
+    const [nx, nz] = face.normal;
+    for (let d = 0.015; d < face.length; d += 0.03) {
+      for (const y of [0.15, 1.5, 2.25, 2.95]) {
+        const opening = face.openings.some(
+          (o) => d > o.start && d < o.start + o.width && y > o.sill && y < o.sill + o.height,
+        );
+        const hit = sample(
+          face.a[0] + nz * d + nx * 0.01,
+          y,
+          face.a[1] - nx * d + nz * 0.01,
+          -nx,
+          0,
+          -nz,
+        );
+        assert.equal(
+          hit,
+          opening ? undefined : face.number === 1 ? "29354a" : "888785",
+          face.id + " " + d + " " + y,
+        );
+      }
+    }
+  }
+  assert.equal(sample(1.15, 1.5, 10.15, -1, 0, 0), "888785");
+  assert.equal(sample(2.8, 1.5, 10.15, 1, 0, 0), "888785");
+  assert.equal(sample(2, 2.55, 10.15, 0, 1, 0), "888785");
+  assert.equal(sample(2, 0.9, 10.15, 0, -1, 0), "888785");
+  paint("#456789");
+  assert.equal(sample(1, 1, 7, 0, 0, -1), "456789");
+  paint();
+  assert.equal(sample(1, 1, 7, 0, 0, -1), "29354a");
 });

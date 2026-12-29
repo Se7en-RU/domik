@@ -3,8 +3,79 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type model from "../lib/house.json";
 import { configureHouseMaterial } from "./realistic-materials";
+import { roomWallFaces } from "../lib/dimensions.mjs";
+import { OFFICE_GRAY } from "./interior-design";
 
 const OFFICE = "F1-OFFICE";
+
+// Structural triangles can span multiple rooms. Use the measured inside
+// perimeter instead, with local X along each face and +Z into the office.
+export function createOfficeWalls(spec: typeof model) {
+  const accent = "#29354a";
+  // Stay behind the shallow socket boxes and meet the returns at the corners.
+  const coat = 0.001;
+  const parts = new Map<string, THREE.BufferGeometry[]>();
+  const top = spec.parameters.groundHeight;
+  for (const face of roomWallFaces(spec)) {
+    if (face.roomId !== OFFICE) continue;
+    const tint = face.wallIds.includes("F1-W15") ? accent : OFFICE_GRAY;
+    const batch = parts.get(tint) ?? [];
+    parts.set(tint, batch);
+    const yaw = Math.atan2(...face.normal);
+    const add = (plane: THREE.PlaneGeometry) =>
+      batch.push(plane.rotateY(yaw).translate(face.a[0], 0, face.a[1]));
+    function panel(left: number, right: number, bottom: number, heightLimit: number) {
+      if (right <= left || heightLimit <= bottom) return;
+      add(
+        new THREE.PlaneGeometry(right - left, heightLimit - bottom).translate(
+          (left + right) / 2,
+          (bottom + heightLimit) / 2,
+          coat,
+        ),
+      );
+    }
+    let cursor = -coat;
+    for (const { start, width, sill, height, id } of face.openings) {
+      const end = start + width;
+      panel(cursor, start + coat, 0, top);
+      if (sill > 0) panel(start, end, 0, sill + coat);
+      panel(start, end, sill + height - coat, top);
+      cursor = end - coat;
+      if (id !== "F1-WIN06") continue;
+      // Finish the reveals up to the frame at the wall centre.
+      const depth = face.t / 2 + coat;
+      const z = coat - depth / 2;
+      for (const sign of [1, -1]) {
+        const x = sign === 1 ? start + coat : end - coat;
+        const y = sign === 1 ? sill + coat : sill + height - coat;
+        add(
+          new THREE.PlaneGeometry(depth, height)
+            .rotateY((sign * Math.PI) / 2)
+            .translate(x, sill + height / 2, z),
+        );
+        add(
+          new THREE.PlaneGeometry(width, depth)
+            .rotateX((-sign * Math.PI) / 2)
+            .translate(start + width / 2, y, z),
+        );
+      }
+    }
+    panel(cursor, face.length + coat, 0, top);
+  }
+  const meshes = Array.from(parts, ([color, batch]) => {
+    const mesh = new THREE.Mesh(mergeGeometries(batch), new THREE.MeshStandardMaterial({ color }));
+    mesh.userData = { kind: "office-wall-finish", floor: 1, roomId: OFFICE };
+    mesh.receiveShadow = true;
+    configureHouseMaterial(mesh, OFFICE, "plaster");
+    return { mesh, color };
+  });
+  return {
+    walls: meshes.map(({ mesh }) => mesh),
+    paint(override?: string) {
+      for (const { mesh, color } of meshes) mesh.material.color.set(override ?? color);
+    },
+  };
+}
 
 // The site photo shows two sockets beside the reveal. Preserve the source
 // schedule for export, including the original USB module and height.
