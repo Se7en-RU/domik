@@ -500,13 +500,26 @@ function vanity(parent: THREE.Group, w: number, h: number, d: number) {
   const graphite = mat(0x393638, 0.42, 0.48);
   const ceramic = mat(0xf6f5ef, 0.22);
   const oak = mat(0xbf966d, 0.68);
-  box(graphite, 0, 0.038, 0, w - 0.09, 0.076, d - 0.1, 0.004);
-  box(oak, 0, (h - 0.075) / 2, -0.014, w - 0.032, h - 0.225, d - 0.046, 0.005, "joinery");
+  const suspended = parent.name === "F2-FUR-BATH-VANITY";
+  const base = suspended ? 0.285 : 0.075;
+  if (!suspended) box(graphite, 0, 0.038, 0, w - 0.09, 0.076, d - 0.1, 0.004);
+  box(
+    oak,
+    0,
+    (h - 0.15 + base) / 2,
+    -0.014,
+    w - 0.032,
+    h - 0.15 - base,
+    d - 0.046,
+    0.005,
+    "joinery",
+  );
   for (const sign of [-1, 1])
     box(oak, sign * (w / 2 - 0.027), h - 0.097, -0.014, 0.022, 0.106, d - 0.046, 0.002, "joinery");
-  for (const y of [0.253, 0.62]) {
-    box(mat(0xece7de, 0.49), 0, y, d / 2 - 0.022, w - 0.034, 0.355, 0.026, 0.006);
-    box(graphite, 0, y + 0.142, d / 2 - 0.009, 0.204, 0.01, 0.018, 0.003);
+  const pitch = (h - 0.048 - base) / 2;
+  for (const y of [base + 0.5 * pitch, base + 1.5 * pitch]) {
+    box(mat(0xece7de, 0.49), 0, y, d / 2 - 0.022, w - 0.034, pitch - 0.009, 0.026, 0.006);
+    box(graphite, 0, y + pitch / 2 - 0.04, d / 2 - 0.009, 0.204, 0.01, 0.018, 0.003);
   }
   put(vanityBowl(w, d), ceramic, 0, h, 0);
   put(new THREE.CylinderGeometry(0.032, 0.032, 0.006, 32), graphite, 0, h - 0.126, 0.026);

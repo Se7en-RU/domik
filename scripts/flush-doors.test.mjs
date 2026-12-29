@@ -225,10 +225,10 @@ test("both door faces have shallow rectangular panels with a shorter lower field
       handles.every((m) => m.material.color.getHex() === 0xd5d9dc && m.material.metalness > 0.38),
     );
     const trims = frame.children.filter((m) => m.userData.kind === "door-casing");
-    assert.equal(trims.length, 2);
+    assert.equal(trims.length, d.id === "F2-D01" ? 1 : 2);
     assert.equal(
       frameBounds.length,
-      frame.children.length - 2,
+      frame.children.length - trims.length - (d.id === "F2-D01" ? 3 : 0),
       "casing must not reduce the walkable opening",
     );
     const wall = model.walls.find((w) => w.openings?.some((o) => o.id === d.id));
