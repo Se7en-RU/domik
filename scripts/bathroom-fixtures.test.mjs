@@ -10,6 +10,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
+    export {bathroomDetails} from "./app/bathroom-details";
     export { stairChandelier } from "./app/stair-chandelier";
     export { installWallHungToilets } from "./app/bathroom-fixtures";
     export { createFlushDoors } from "./app/flush-doors";
@@ -234,4 +235,44 @@ test("pendant canopy fits the flat stair ceiling and the tubes clear the stair f
         assert.ok(point.y - step.max.y > 2.1);
     }
   }
+});
+
+test("bathroom mirrors, glazed shower, stacked laundry and recessed tub lighting", () => {
+  const { root, floors } = buildHouse(spec);
+  const camera = new THREE.PerspectiveCamera();
+  const { mirrors, groups, update } = module.exports.bathroomDetails(root, floors, spec, camera);
+  root.updateMatrixWorld(true);
+  assert.equal(mirrors.length, 3);
+  for (const m of mirrors) {
+    const pos = m.getWorldPosition(new THREE.Vector3());
+    const anchor = root.getObjectByName(m.userData.furnitureId);
+    assert.equal(m.geometry.type, "CircleGeometry");
+    assert.ok(
+      Math.abs(
+        pos.y -
+          floors[m.userData.floor].position.y -
+          (m.userData.roomId === "F2-BATH" ? 1.5 : 1.56),
+      ) < 0.001,
+    );
+    assert.ok(
+      Math.abs(anchor.rotation.y ? pos.z - anchor.position.z : pos.x - anchor.position.x) < 0.001,
+    );
+  }
+  update(false);
+  assert.ok(mirrors.every((m) => !m.visible));
+  const parts = (id) => groups.find((g) => g.name.startsWith(id + " ·")).children;
+  const laundry = parts("F2-FUR-LAUNDRY"),
+    shower = parts("F2-FUR-SHOWER");
+  assert.ok(shower.some((m) => m.material.transparent && m.material.opacity < 0.25));
+  const bounds = (list) => list.reduce((b, m) => b.expandByObject(m), new THREE.Box3());
+  assert.ok(
+    Math.abs(
+      bounds(laundry.filter((m) => m.name.endsWith("плитка"))).max.y -
+        floors[2].position.y -
+        spec.parameters.upperHeight,
+    ) < 0.001,
+  );
+  assert.ok(bounds(laundry).max.x < bounds(shower).min.x);
+  const strip = parts("F2-FUR-BATH-TUB").find((m) => m.material.emissiveIntensity > 1);
+  assert.ok(bounds([strip]).max.y - floors[2].position.y < 0.07);
 });
