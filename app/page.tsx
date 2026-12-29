@@ -20,6 +20,7 @@ import { createUpperEnvelope } from "./upper-envelope.mjs";
 import { createInteriorScene } from "./interior-scene";
 import { detailLivingKitchenFurniture } from "./furniture-detail";
 import { stairChandelier } from "./stair-chandelier";
+import { bathroomDetails } from "./bathroom-details";
 import { bathDesign, fitUpstairsBath } from "./bathroom-fitout";
 import { installWallHungToilets } from "./bathroom-fixtures";
 import { addBaseboards } from "./baseboards";
@@ -1074,6 +1075,7 @@ const Scene = React.memo(function Scene({
         camera.near = near;
         camera.updateProjectionMatrix();
       }
+      details.update(view === "walk" && latest.current.furniture);
       if (shading && deepShadows) {
         camera.updateMatrixWorld();
         // The studio's shadow catcher doesn't write depth. The outdoor
@@ -1208,6 +1210,7 @@ const Scene = React.memo(function Scene({
     installWallHungToilets(root, spec);
     const chandelier = stairChandelier(spec);
     floors[2].add(chandelier.fixture);
+    const details = bathroomDetails(root, floors, spec, camera);
     const bath = fitUpstairsBath(floors[2], spec);
     const kitchenLights = applyKitchenReference(root, spec);
     applyAsBuiltWindows(root, spec);
@@ -1788,6 +1791,7 @@ const Scene = React.memo(function Scene({
     const readingLight = floorLamp?.getObjectByProperty("isSpotLight", true);
     if (floorLamp) fixtures(floorLamp, "F1-LIVING");
     fixtures(chandelier.fixture, "F2-STAIR");
+    for (const group of details.groups) fixtures(group, group.userData.roomId);
     fixtures(bath.group, "F2-BATH");
     fixtures(office.lights, "F1-OFFICE");
     fixtures(kitchenLights, "F1-KITCHEN");
@@ -2245,6 +2249,7 @@ const Scene = React.memo(function Scene({
       windowLighting.dispose();
       daylight.dispose();
       shading?.dispose();
+      for (const mirror of details.mirrors) mirror.getRenderTarget().dispose();
       const textures = new Set<THREE.Texture>();
       const resourceMaterials = new Set<THREE.Material>();
       const geometries = new Set<THREE.BufferGeometry>();
