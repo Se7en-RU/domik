@@ -1755,6 +1755,9 @@ const Scene = React.memo(function Scene({
       });
     }
     fixtures(bedroomDetails.lights, BEDROOM);
+    const floorLamp = root.getObjectByName("F1-FUR-LAMP");
+    const readingLight = floorLamp?.getObjectByProperty("isSpotLight", true);
+    if (floorLamp) fixtures(floorLamp, "F1-LIVING");
     fixtures(office.lights, "F1-OFFICE");
     fixtures(kitchenLights, "F1-KITCHEN");
     fixtures(bedroomDetails.group, BEDROOM);
@@ -1903,6 +1906,9 @@ const Scene = React.memo(function Scene({
       referenceSurfaces.setSconces(bedroomDetails.lights.visible && lit(s.lighting, BEDROOM));
       kitchenLights.visible =
         isWalk && s.furniture && !s.design.rooms["F1-KITCHEN"]?.furniture.length;
+      if (readingLight)
+        readingLight.visible =
+          isWalk && s.furniture && !s.design.rooms["F1-LIVING"]?.furniture.length;
       office.lights.visible = isWalk;
       office.furnitureLights.visible =
         isWalk && s.furniture && !s.design.rooms["F1-OFFICE"]?.furniture.length;
