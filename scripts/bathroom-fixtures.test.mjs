@@ -272,7 +272,26 @@ test("bathroom mirrors, glazed shower, stacked laundry and recessed tub lighting
         spec.parameters.upperHeight,
     ) < 0.001,
   );
-  assert.ok(bounds(laundry).max.x < bounds(shower).min.x);
+  const partition = bounds(laundry.filter((m) => m.name.endsWith("плитка")));
+  const shelves = bounds(laundry.filter((m) => m.name.endsWith("полки")));
+  const glass = bounds(shower.filter((m) => m.material.transparent));
+  const drain = bounds(shower.filter((m) => m.name.endsWith("трап")));
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.0001, a + " vs " + b);
+  near(partition.max.x, bounds(shower).min.x);
+  near(shelves.min.x, 5.03);
+  near(shelves.max.x, partition.min.x);
+  near(shelves.min.z, partition.min.z);
+  near(glass.min.z - 0.011, partition.min.z);
+  near(glass.max.z - glass.min.z, 0.008);
+  const surface = floors[2].position.y + 0.0134;
+  near(drain.min.y, surface);
+  near(drain.max.y, surface);
+  near(glass.min.y, surface + 0.006);
+  const ray = new THREE.Raycaster(
+    new THREE.Vector3(6.32, surface + 0.3, 6.99),
+    new THREE.Vector3(0, -1, 0),
+  );
+  assert.equal(ray.intersectObjects(shower).length, 0, "no raised tray");
   const strip = parts("F2-FUR-BATH-TUB").find((m) => m.material.emissiveIntensity > 1);
   assert.ok(bounds([strip]).max.y - floors[2].position.y < 0.07);
 });
