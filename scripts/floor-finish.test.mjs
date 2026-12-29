@@ -9,6 +9,7 @@ const THREE = require("three");
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
+      export {officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
       export { floorSeams } from "./app/floor-seams";
@@ -300,4 +301,34 @@ test("wet rooms and boiler use metric grout on interior wall faces, never fillin
     wallMeshes.some((o) => !wet.includes(o.userData.roomId)),
     false,
   );
+});
+
+test("office desk reaches both returns and the window, with the heater behind the grille", () => {
+  const { officeDesign, createOfficeReference, finishOfficeRadiator } = module.exports;
+  const design = officeDesign(spec);
+  const scene = buildHouse(design).root;
+  const poster = new THREE.Texture();
+  const { furniture } = createOfficeReference(design, poster);
+  finishOfficeRadiator(scene);
+  scene.updateMatrixWorld(true);
+  furniture.updateMatrixWorld(true);
+  const bounds = (o) => new THREE.Box3().setFromObject(o);
+  const top = furniture.getObjectByName("Кабинет · столешница-подоконник");
+  const grille = bounds(furniture.getObjectByName("Кабинет · экран радиатора"));
+  const radiator = bounds(scene.getObjectByName("F1-RAD04"));
+  for (const part of [bounds(top), grille]) {
+    assert.ok(Math.abs(part.min.x - 0.59) < eps && Math.abs(part.max.x - 3.075) < eps);
+  }
+  assert.ok(grille.max.z < radiator.min.z && radiator.max.z < 10.035);
+  assert.ok(grille.min.y < radiator.min.y && grille.max.y > radiator.max.y);
+  for (const z of [9.42, 10.03, 10.04, 10.28]) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(2, 1.2, z), new THREE.Vector3(0, -1, 0));
+    assert.ok(Math.abs(ray.intersectObject(top)[0].point.y - 0.86) < eps);
+  }
+  const upper = scene.getObjectByName("EL-F1-OFF-DESK-TOP");
+  assert.equal(upper.userData.modules.length, 2);
+  assert.ok(bounds(upper).min.y > bounds(top).max.y && bounds(upper).max.x < 1.08);
+  const print = furniture.getObjectByName("Кабинет · Тренируйся!");
+  assert.equal(print.material.map, poster);
+  assert.ok(print.geometry.attributes.normal.getX(0) < -0.99);
 });
