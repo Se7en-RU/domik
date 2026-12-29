@@ -155,3 +155,29 @@ test("the indoor plant is a single mesh with complete normals and UVs", () => {
   assert.ok(geometry.index.array.every((i) => i < position.count));
   geometry.dispose();
 });
+
+import { vanityBowl } from "../app/vanity.ts";
+import house from "../lib/house.json" with { type: "json" };
+
+test("ceramic basins fit their vanity, keep a flat mixer ledge and drain below the rim", () => {
+  for (const {
+    size: [w, , d],
+    id,
+  } of house.furniture.items.filter((item) => item.kind === "vanity")) {
+    const geometry = vanityBowl(w, d);
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox.getSize(new THREE.Vector3());
+    assert.ok(Math.abs(bounds.x - w) < 1e-6 && Math.abs(bounds.z - d) < 1e-6, id);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    const heightAt = (x, z) =>
+      new THREE.Raycaster(new THREE.Vector3(x, 1, z), new THREE.Vector3(0, -1, 0)).intersectObject(
+        mesh,
+      )[0]?.point.y;
+    assert.equal(heightAt(0, 0.026), undefined, id);
+    assert.ok(Math.abs(heightAt(0, -d / 2 + 0.055)) < 1e-6, id);
+    assert.ok(heightAt(0.04, 0.026) < -0.11, id);
+    assert.ok(heightAt(0.04, 0.026) < heightAt(0.31 * w, 0.026), id);
+    geometry.dispose();
+    mesh.material.dispose();
+  }
+});

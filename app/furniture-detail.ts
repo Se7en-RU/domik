@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { configureHouseMaterial } from "./realistic-materials";
+import { vanityBowl } from "./vanity";
 
 const sofaIds = new Set(["F1-FUR-SOFA", "F1-FUR-ARMCHAIR"]);
 const cabinetIds = new Set([
@@ -364,7 +365,172 @@ function cooktop(parent: THREE.Group, w: number, h: number, d: number) {
   }
 }
 
-/** Replaces only viewer meshes inside the original first-floor furniture anchors. */
+function floorLamp(parent: THREE.Group, w: number, h: number) {
+  const { put } = workshop(parent);
+  const bronze = mat(0x584b3c, 0.34, 0.68);
+  const trim = mat(0xb59662, 0.32, 0.6);
+  const radius = w / 2;
+  const bottom = h - 0.3;
+  const profile = [
+    [0, 0],
+    [radius - 0.008, 0],
+    [radius, 0.006],
+    [radius, 0.021],
+    [radius - 0.006, 0.028],
+    [0.024, 0.033],
+    [0.012, 0.052],
+    [0.012, bottom + 0.036],
+    [0, bottom + 0.036],
+  ];
+  put(
+    new THREE.LatheGeometry(
+      profile.map(([r, y]) => new THREE.Vector2(r, y)),
+      40,
+    ),
+    bronze,
+  );
+  const linen = mat(0xe5d6b9, 0.86);
+  linen.side = THREE.DoubleSide;
+  linen.emissive.set(0xffbf79);
+  // Light from the bulb reaches the ends of the shade at a grazing angle.
+  // Bake the axial falloff once instead of adding another light to the scene.
+  const profilePixels = new Uint8Array(64 * 4);
+  for (let i = 0; i < 64; i++) {
+    const height = (i / 63 - 0.5) * 0.28;
+    const value = Math.round(255 / Math.pow(1 + (height / radius) ** 2, 1.5));
+    profilePixels.set([value, value, value, 255], i * 4);
+  }
+  linen.emissiveMap = new THREE.DataTexture(profilePixels, 1, 64);
+  linen.emissiveMap.magFilter = THREE.LinearFilter;
+  linen.emissiveMap.needsUpdate = true;
+  linen.emissiveIntensity = 1.6;
+  const shade = put(
+    new THREE.CylinderGeometry(radius * 0.81, radius - 0.003, 0.28, 64, 1, true),
+    linen,
+    0,
+    bottom + 0.14,
+    0,
+    "cloth",
+  );
+  shade.castShadow = false;
+  for (const [r, y] of [
+    [radius - 0.003, bottom],
+    [radius * 0.81, bottom + 0.28],
+  ]) {
+    put(new THREE.TorusGeometry(r, 0.0025, 6, 56), trim, 0, y, 0).rotation.x = Math.PI / 2;
+  }
+  const diffuser = mat(0xf4deba, 0.74);
+  diffuser.emissive.set(0xffdbac);
+  diffuser.emissiveIntensity = 1.9;
+  put(
+    new THREE.CylinderGeometry(radius - 0.008, radius - 0.008, 0.005, 40),
+    diffuser,
+    0,
+    bottom + 0.014,
+  ).castShadow = false;
+  const light = new THREE.SpotLight(0xffd69f, 3.8, 1.77, 1.22, 0.84, 2);
+  light.position.set(0, bottom + 0.01, 0);
+  light.target.position.set(0, 0.52, -0.34);
+  parent.add(light, light.target);
+}
+
+function sideTable(parent: THREE.Group, w: number, h: number) {
+  const { put } = workshop(parent);
+  const edge = w / 2;
+  const section = [
+    [0, h - 0.039],
+    [edge - 0.02, h - 0.039],
+    [edge - 0.004, h - 0.025],
+    [edge, h - 0.019],
+    [edge, h - 0.006],
+    [edge - 0.005, h],
+    [0, h],
+  ];
+  put(
+    new THREE.LatheGeometry(
+      section.map(([x, y]) => new THREE.Vector2(x, y)),
+      48,
+    ),
+    mat(0xb68c61, 0.65),
+    0,
+    0,
+    0,
+    "joinery",
+  );
+  const foot = [
+    [0, 0],
+    [w * 0.28, 0],
+    [w * 0.28, 0.016],
+    [w * 0.26, 0.023],
+    [0.038, 0.036],
+    [0.022, 0.056],
+    [0.022, h - 0.068],
+    [0.053, h - 0.039],
+    [0, h - 0.039],
+  ];
+  put(
+    new THREE.LatheGeometry(
+      foot.map(([x, y]) => new THREE.Vector2(x, y)),
+      40,
+    ),
+    mat(0x53463c, 0.37, 0.55),
+  );
+}
+
+function mediaConsole(parent: THREE.Group, w: number, h: number, d: number) {
+  const { box } = workshop(parent);
+  const dark = mat(0x292623, 0.39, 0.45);
+  const oak = mat(0xb78a60, 0.68);
+  box(dark, 0, 0.039, 0, w - 0.14, 0.078, d - 0.1, 0.008);
+  box(oak, 0, 0.288, -0.014, w, 0.424, d - 0.028, 0.009, "joinery");
+  box(dark, 0, 0.284, d / 2 - 0.025, w - 0.012, 0.393, 0.008);
+  for (const x of [-w / 3, 0, w / 3]) {
+    box(oak, x, 0.278, d / 2 - 0.011, w / 3 - 0.006, 0.372, 0.022, 0.004, "joinery");
+  }
+  const z = -d * 0.2;
+  box(dark, 0, 0.508, z + 0.04, 0.49, 0.016, 0.196, 0.007);
+  box(dark, 0, 0.59, z, 0.112, 0.16, 0.036, 0.006);
+  box(dark, 0, h - 0.36, z, 0.9 * w, 0.7, 0.045, 0.009);
+  box(mat(0x20252c, 0.19, 0.14), 0, h - 0.358, z + 0.023, 0.9 * w - 0.022, 0.675, 0.004, 0.0015);
+}
+
+function vanity(parent: THREE.Group, w: number, h: number, d: number) {
+  const { box, put } = workshop(parent);
+  const chrome = mat(0xcdd1d3, 0.24, 0.55);
+  const graphite = mat(0x393638, 0.42, 0.48);
+  const ceramic = mat(0xf6f5ef, 0.22);
+  const oak = mat(0xbf966d, 0.68);
+  box(graphite, 0, 0.038, 0, w - 0.09, 0.076, d - 0.1, 0.004);
+  box(oak, 0, (h - 0.075) / 2, -0.014, w - 0.032, h - 0.225, d - 0.046, 0.005, "joinery");
+  for (const sign of [-1, 1])
+    box(oak, sign * (w / 2 - 0.027), h - 0.097, -0.014, 0.022, 0.106, d - 0.046, 0.002, "joinery");
+  for (const y of [0.253, 0.62]) {
+    box(mat(0xece7de, 0.49), 0, y, d / 2 - 0.022, w - 0.034, 0.355, 0.026, 0.006);
+    box(graphite, 0, y + 0.142, d / 2 - 0.009, 0.204, 0.01, 0.018, 0.003);
+  }
+  put(vanityBowl(w, d), ceramic, 0, h, 0);
+  put(new THREE.CylinderGeometry(0.032, 0.032, 0.006, 32), graphite, 0, h - 0.126, 0.026);
+  put(new THREE.CylinderGeometry(0.028, 0.028, 0.007, 32), chrome, 0, h - 0.121, 0.026);
+  const z = -d / 2 + 0.055;
+  put(new THREE.CylinderGeometry(0.027, 0.027, 0.009, 32), chrome, 0, h + 0.0045, z);
+  put(new THREE.CylinderGeometry(0.021, 0.021, 0.148, 32), chrome, 0, h + 0.08, z);
+  box(chrome, 0, h + 0.115, z + 0.068, 0.037, 0.023, 0.144, 0.006);
+  put(new THREE.CylinderGeometry(0.012, 0.012, 0.009, 20), graphite, 0, h + 0.101, z + 0.122);
+  box(chrome, 0, h + 0.159, z + 0.035, 0.038, 0.012, 0.109, 0.005);
+}
+
+const detailBuilders = new Map([
+  ["F1-FUR-LAMP", floorLamp],
+  ["F1-FUR-TV", mediaConsole],
+  ["F1-FUR-SIDE-TABLE", sideTable],
+  ["F1-FUR-BATH-VANITY", vanity],
+  ["F2-FUR-BATH-VANITY", vanity],
+  ["F2-FUR-SHOWER-VANITY", vanity],
+  ["F1-FUR-SINK", basin],
+  ["F1-FUR-HOB", cooktop],
+]);
+
+/** Replaces only viewer meshes inside the original furniture anchors. */
 export function detailLivingKitchenFurniture(root: THREE.Object3D): void {
   const groups = new Map<string, THREE.Group>();
   root.traverse((object) => {
@@ -372,8 +538,8 @@ export function detailLivingKitchenFurniture(root: THREE.Object3D): void {
       groups.set(object.name, object);
   });
   for (const [id, group] of groups) {
-    if (!sofaIds.has(id) && !cabinetIds.has(id) && id !== "F1-FUR-SINK" && id !== "F1-FUR-HOB")
-      continue;
+    const build = detailBuilders.get(id);
+    if (!sofaIds.has(id) && !cabinetIds.has(id) && !build) continue;
     if (group.userData.viewerDetail) continue;
     const [w, h, d] = group.userData.size as [number, number, number];
     if (![w, h, d].every((n) => Number.isFinite(n) && n > 0.15)) continue;
@@ -386,8 +552,7 @@ export function detailLivingKitchenFurniture(root: THREE.Object3D): void {
       else part.material.dispose();
     }
     if (sofaIds.has(id)) seating(group, w, h, d);
-    else if (id === "F1-FUR-SINK") basin(group, w, h, d);
-    else if (id === "F1-FUR-HOB") cooktop(group, w, h, d);
+    else if (build) build(group, w, h, d);
     else {
       const sinkGroup = id === "F1-FUR-KITCHEN-RUN" ? groups.get("F1-FUR-SINK") : undefined;
       let opening;
