@@ -9,6 +9,8 @@ const require = createRequire(import.meta.url),
 const { outputFiles } = buildSync({
   stdin: {
     contents: `
+  export {createGarageReference,createGarageWallFinish} from "./app/garage-reference";
+  export {createReferenceSurfaces} from "./app/bedroom-surfaces";
   export {addGarageSteps} from "./app/garage-steps";
   export {garageStepLayout} from "./app/garage-step-layout.mjs";
   export {createWalkthrough} from "./app/walkthrough";
@@ -52,7 +54,18 @@ test("garage stair uses opening, grade difference and garage-side tile, not room
   assert.equal(root.getObjectByName("Boiler to garage steps"), undefined);
   const group = addGarageSteps(spec, floors[1]);
   const tread = group.children.find((o) => o.userData.kind === "garage-step");
+  const surfaces = mod.exports.createReferenceSurfaces(root, spec);
+  surfaces.apply(() => true);
+  const floor = root.getObjectByName("Reference finish layer: F1-GARAGE").children[0];
   assert.ok(tread.material.map && tread.material.normalMap);
+  for (const part of group.children) assert.equal(part.material, floor.material);
+  const { position, normal, uv } = tread.geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    if (normal.getY(i) < 0.9) continue;
+    const p = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(tread.matrix);
+    close(uv.getX(i), p.x / 1.5);
+    close(uv.getY(i), p.z / 1.5);
+  }
   const bounds = new THREE.Box3().setFromObject(tread);
   close(bounds.max.y, -0.164);
   close(bounds.min.y, -0.338);
@@ -134,4 +147,62 @@ test("walk controller crosses open garage door on actual tread both ways; shut d
     delete globalThis.window;
     delete globalThis.document;
   }
+});
+
+test("garage panels cover the opening from both sides and ceiling strips clear the mechanism", () => {
+  const { gate, fixtures } = mod.exports.createGarageReference(spec);
+  gate.updateMatrixWorld(true);
+  fixtures.updateMatrixWorld(true);
+  const { gateWidth, gateHeight } = spec.garage;
+  for (const side of [-1, 1]) {
+    for (const x of [-gateWidth / 2 + 0.03, 0.3, gateWidth / 2 - 0.03]) {
+      for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        const origin = gate.localToWorld(new THREE.Vector3(x, gateHeight * fraction, side * 0.5));
+        const direction = new THREE.Vector3(0, 0, -side).applyQuaternion(gate.quaternion);
+        const hit = new THREE.Raycaster(origin, direction, 0, 1).intersectObject(gate)[0];
+        assert.equal(hit.object.userData.kind, "garage-gate");
+        assert.equal(hit.object.material.color.getHex(), side === 1 ? 0x60666d : 0xf5f5f2);
+      }
+    }
+  }
+  const strips = fixtures.children.filter((m) => m.material?.isMeshBasicMaterial);
+  const lights = fixtures.children.filter((o) => o.isRectAreaLight);
+  assert.equal(lights.length, 5);
+  const central = lights.filter(
+    (o) => Math.abs(o.position.x - gate.position.x) < spec.garage.gateWidth / 2 && o.height > 5,
+  );
+  assert.equal(central.length, 2);
+  close((central[0].position.x + central[1].position.x) / 2, gate.position.x);
+  assert.equal(strips.length, 7);
+  for (const strip of strips) {
+    const zone = new THREE.Box3().setFromObject(strip).expandByScalar(0.04);
+    zone.min.y = spec.garage.floorOffset;
+    for (const mesh of gate.children) {
+      if (mesh.userData.kind !== "garage-fixture") continue;
+      const p = mesh.geometry.attributes.position;
+      const tri = new THREE.Triangle();
+      for (let i = 0; i < p.count; i += 3) {
+        tri.setFromAttributeAndIndices(p, i, i + 1, i + 2);
+        for (const v of [tri.a, tri.b, tri.c]) v.applyMatrix4(mesh.matrixWorld);
+        assert.ok(!zone.intersectsTriangle(tri), "mount projects onto LED strip");
+      }
+    }
+  }
+});
+
+test("finished garage returns meet the floor, ceiling grid and boiler door header", () => {
+  const { root } = buildHouse(spec);
+  const { fixtures } = mod.exports.createGarageReference(spec);
+  const finish = mod.exports.createGarageWallFinish(spec);
+  assert.equal(finish.material.color.getHex(), 0x606469);
+  const probe = new THREE.Raycaster(new THREE.Vector3(8.84, 1, 8.2), new THREE.Vector3(0, -1, 0));
+  assert.ok(probe.intersectObject(root.getObjectByName("F1-GARAGE"))[0]);
+  fixtures.updateMatrixWorld(true);
+  probe.ray.direction.y = 1;
+  assert.ok(probe.intersectObject(fixtures.getObjectByName("Black micro-grid finish"))[0]);
+  probe.set(new THREE.Vector3(7.2, 2.1, 8.4), new THREE.Vector3(0, 0, -1));
+
+  const hits = [];
+  THREE.Mesh.prototype.raycast.call(finish, probe, hits);
+  assert.ok(hits.length);
 });

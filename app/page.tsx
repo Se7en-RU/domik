@@ -38,7 +38,7 @@ import {
   officeDesign,
   finishOfficeRadiator,
 } from "./office-reference";
-import { createGarageReference, createGarageWallFinish } from "./garage-reference";
+import { createGarageReference, createGarageWallFinish, GARAGE_GRAPHITE } from "./garage-reference";
 import {
   addAsBuiltElectrical,
   batchElectrical,
@@ -1210,7 +1210,7 @@ const Scene = React.memo(function Scene({
     const office = createOfficeReference(spec, poster);
     const garage = createGarageReference(spec, root);
     const garageWallsFinish = createGarageWallFinish(spec);
-    floors[1].add(garageWallsFinish);
+    floors[1].add(garageWallsFinish, garage.gate);
     garage.furniture.traverse((object) => {
       if (object instanceof THREE.Mesh)
         object.userData = { floor: 1, roomId: spec.garage.roomId, kind: "reference-decoration" };
@@ -1810,12 +1810,15 @@ const Scene = React.memo(function Scene({
       }
       if (shownDesign !== s.design) {
         const officeRoom = s.design.rooms["F1-OFFICE"] ?? { furniture: [] };
+        const garageColor = s.design.rooms[spec.garage.roomId]?.walls ?? GARAGE_GRAPHITE;
         const rooms = {
           ...s.design.rooms,
+          [spec.garage.roomId]: { walls: garageColor },
           "F1-OFFICE": { ...officeRoom, walls: officeRoom.walls ?? OFFICE_GRAY },
         };
         interior.apply(s.design);
         officeWalls.paint(officeRoom.walls);
+        garageWallsFinish.material.color.set(garageColor);
         doors.paint(rooms);
         shownDesign = s.design;
         // Include user-added furniture, also when the second floor is
@@ -1974,7 +1977,6 @@ const Scene = React.memo(function Scene({
         garage.furniture.visible =
           s.furniture && !s.design.rooms[spec.garage.roomId]?.furniture.length;
         garage.fixtures.visible = !isPlan;
-        garageWallsFinish.material.color.set(s.design.rooms[spec.garage.roomId]?.walls ?? 0xeeeeeb);
         bedroomDetails.group.visible = !isPlan;
         for (const o of visibleMeshes) {
           const k = o.userData.kind;
@@ -2021,6 +2023,7 @@ const Scene = React.memo(function Scene({
             [
               "wall",
               "office-wall-finish",
+              "garage-gate",
               "garage-wall-finish",
               "flush-door",
               "flush-frame",

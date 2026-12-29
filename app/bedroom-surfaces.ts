@@ -284,6 +284,7 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
         ? porcelainUV(finish, new THREE.Vector3(x, 0, z), upward)
         : oakUV(x, z);
 
+  const singleFinishes: { mesh: THREE.Mesh; owner: string }[] = [];
   const doorSurfaces: THREE.Mesh<THREE.BoxGeometry>[] = [];
   const upward = new THREE.Vector3(0, 1, 0);
   root.traverse((object) => {
@@ -295,7 +296,21 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
       doorSurfaces.push(object);
     if (!(object instanceof THREE.Mesh)) return;
     const { kind, floor, roomId, wallId } = object.userData;
-    if (kind === "wall" && wallId) {
+    if (kind === "garage-step" || kind === "garage-riser") {
+      // Continue the garage tile grid over the tread and down its vertical faces.
+      object.updateMatrix();
+      const { position, normal, uv } = object.geometry.attributes;
+      const p = new THREE.Vector3(),
+        n = new THREE.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        p.fromBufferAttribute(position, i).applyMatrix4(object.matrix);
+        n.fromBufferAttribute(normal, i).transformDirection(object.matrix);
+        const [u, v] =
+          Math.abs(n.y) > 0.7 ? tileUV(p.x, p.z) : tileUV(Math.abs(n.x) > 0.7 ? p.z : p.x, p.y);
+        uv.setXY(i, u, v);
+      }
+      singleFinishes.push({ mesh: object, owner: roomId });
+    } else if (kind === "wall" && wallId) {
       for (const r of decoratedRooms)
         if (r.floor === floor) sources.push({ body: object, roomId: r.id });
     } else if (kind === "room" || (kind === "ceiling" && roomId === ROOM)) {
@@ -557,7 +572,6 @@ export function createReferenceSurfaces(root: THREE.Object3D, spec: Spec) {
   const seams: THREE.Mesh[] = [];
   const transitions: { common: THREE.Group; edited: THREE.Group; owners: [string, string] }[] = [];
   const groups: THREE.Group[] = [];
-  const singleFinishes: { mesh: THREE.Mesh; owner: string }[] = [];
   type Point = [number, number];
   function makeSeam(
     points: Point[],

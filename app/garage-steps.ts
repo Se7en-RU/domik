@@ -1,9 +1,8 @@
 import * as THREE from "three";
 import { garageStepLayout } from "./garage-step-layout.mjs";
-import { createPorcelainMaterial, mapPorcelainUV } from "./porcelain";
 import type model from "../lib/house.json";
 
-// The same stone and metric grout grid as the boiler floor. Only the intermediate
+// The garage floor finish is applied by createReferenceSurfaces. Only the intermediate
 // treads are walking supports: the model already supplies both landings.
 export function addGarageSteps(spec: typeof model, floorRoot: THREE.Object3D) {
   const layout = garageStepLayout(spec);
@@ -11,7 +10,7 @@ export function addGarageSteps(spec: typeof model, floorRoot: THREE.Object3D) {
   const group = new THREE.Group();
   group.name = "Boiler to garage steps";
   floorRoot.add(group);
-  const tile = createPorcelainMaterial("stone-floor");
+  const tile = new THREE.MeshStandardMaterial({ color: 0x454647 });
   const metadata = { floor: 1, roomId: spec.garage.roomId, openingId: layout.openingId };
   // F1 room finishes are at +12 mm and the existing reveal finish at +10 mm.
   const revealFinish = 0.01,
@@ -28,7 +27,6 @@ export function addGarageSteps(spec: typeof model, floorRoot: THREE.Object3D) {
     mesh.userData = { ...metadata, kind: "garage-step" };
     mesh.receiveShadow = mesh.castShadow = true;
     group.add(mesh);
-    mapPorcelainUV(mesh, floorRoot, "stone-floor");
   }
   // Cover the exposed house slab edge, not its horizontal top (already tiled).
   // Meet the existing 2 mm reveal finish overhang without coplanar faces.
@@ -49,6 +47,5 @@ export function addGarageSteps(spec: typeof model, floorRoot: THREE.Object3D) {
   fascia.userData = { ...metadata, kind: "garage-riser" };
   fascia.castShadow = fascia.receiveShadow = true;
   group.add(fascia);
-  mapPorcelainUV(fascia, floorRoot, "stone-floor");
   return group;
 }
