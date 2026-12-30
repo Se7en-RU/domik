@@ -197,6 +197,6 @@
 - referenceOriginTransform применяется одинаково к полу и поверхностям, затем строится локальная система X/Z с Y вверх. Он не задаёт общую привязку разных сканов.
 - Скосы и наружный контур уточнены по совместному подбору (WHOLE-HOUSE.md); число лестничных подъёмов сохранено. Толщина поперечных стен распространена вдоль существующих единых осей как допущение.
 
-Подробные наблюдения, UUID, альтернативы регистрации, выбросы и причины решений — в [audit.json](audit.json); наглядное наложение — [overlay.html](overlay.html). Исходные JSON сохранены без изменений; мебель не используется.
+Подробные наблюдения, UUID, альтернативы регистрации, выбросы и причины решений — в audit.json; наглядное наложение — overlay.html (npm run measurements:audit). Исходные JSON сохранены без изменений; мебель не используется.
 
 Документация формата: [Apple — polygonCorners](https://developer.apple.com/documentation/roomplan/capturedroom/surface/polygoncorners), [Apple — Surface](https://developer.apple.com/documentation/roomplan/capturedroom/surface), [Apple — Confidence](https://developer.apple.com/documentation/roomplan/capturedroom/confidence).
