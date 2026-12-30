@@ -120,9 +120,9 @@ test("three original WC anchors become suspended fixtures with tiled installatio
   const fresh = buildHouse(spec).root;
   assert.ok(
     items.every((i) => fresh.getObjectByName(i.id).children.length === 4),
-    "fresh exported source model still has original geometry",
+    "fresh source model still has original geometry",
   );
-  const entry = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const entry = readFileSync(new URL("../app/scene.tsx", import.meta.url), "utf8");
   assert.ok(
     entry.includes("installWallHungToilets(root, spec)"),
     "interactive scene installs the new fixtures",

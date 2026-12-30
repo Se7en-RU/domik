@@ -6,3 +6,6 @@ work/
 .env
 .env.*
 !.env.example
+output/
+measurements/reports/audit.json
+measurements/reports/overlay.html

@@ -8,10 +8,10 @@ const normalReflection = ((surfaceIor - 1) / (surfaceIor + 1)) ** 2;
  * already renders the transmitted view, so we composite it directly instead
  * of rendering the whole scene again into a screen-space refraction buffer.
  */
-export function configureThinGlazing(
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>,
-) {
+export function configureThinGlazing(mesh: THREE.Mesh) {
   const material = mesh.material;
+  if (!(material instanceof THREE.MeshStandardMaterial))
+    throw new TypeError("Expected a standard glass material");
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   material.color.set(0xe4ebe9);

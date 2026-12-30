@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sun, X, Download } from "lucide-react";
 import { times, lit, type Lighting, type Time } from "./sun";
 import type { Capture } from "./photo";

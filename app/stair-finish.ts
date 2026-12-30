@@ -264,15 +264,15 @@ export function finishStairSlabReveal(root: THREE.Object3D, spec: Spec) {
   }
   if (!plaster.length || !structural.length) return;
   const finish = g.clone();
-  // Preserve the model's back-facing winding at the void; both materials are
-  // double-sided and light the visible face with its inward-facing normal.
+  // The slab winding at the void is independent of the wall winding.
+  // Its plaster must remain visible from inside the stairwell.
   g.clearGroups();
   g.setIndex(structural);
   finish.clearGroups();
   finish.setIndex(plaster);
   const reveal = new THREE.Mesh(
     finish,
-    new THREE.MeshStandardMaterial({ color: wall.material.color, side: wall.material.side }),
+    new THREE.MeshStandardMaterial({ color: wall.material.color, side: THREE.DoubleSide }),
   );
   reveal.name = "F2-SLAB stair plaster reveal";
   reveal.userData = { ...slab.userData, id: reveal.name, stairSlabReveal: true };

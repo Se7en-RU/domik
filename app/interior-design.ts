@@ -183,18 +183,3 @@ export function parseInteriorDesign(text: string, rooms: readonly DesignRoom[]):
   }
   return result;
 }
-
-export function serializeInteriorDesign(design: InteriorDesign) {
-  return JSON.stringify(design, null, 2) + "\n";
-}
-
-export function interiorPrompt(room: DesignRoom) {
-  return [
-    `Возьми прикреплённый рендер как референс для комнаты ${room.name ?? room.id} (${room.id}).`,
-    "Верни только JSON версии 1 для просмотрщика «Домик». Рендер не является источником обмеров: не меняй стены, проёмы, пол или высоту помещения. Не угадывай точное положение по одному кадру.",
-    `Контур комнаты в глобальных метрах [x,z]: ${JSON.stringify(room.polygon)}. X направлен вправо, Z вниз на плане.`,
-    "Поля walls/floor/ceiling необязательные, только цвета #RRGGBB. Предметы задаются центром x,z, размерами width/depth/height в метрах и поворотом вокруг Y rotation в градусах. Полный прямоугольник каждого предмета должен оказаться внутри контура; оставь свободными проходы и двери. Если положение неясно, лучше не включай такой предмет.",
-    `Допустимые kind: ${Object.keys(FURNITURE_CATALOG).join(", ")}. Каждый предмет содержит id (уникальный латинский), kind, x, z, width, depth, height, rotation, color. Оттенки и габариты предметов приблизительные, их проверит человек.`,
-    `Пример структуры (добавь предметы при достаточной уверенности): ${JSON.stringify({ version: 1, rooms: { [room.id]: { walls: "#E8E1D8", floor: "#AD8C68", ceiling: "#F6F4EF", furniture: [] } } })}`,
-  ].join("\n\n");
-}

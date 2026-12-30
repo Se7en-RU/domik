@@ -12,14 +12,21 @@ type Cut = { lo: V; hi: V; room: string };
 // Both the ceiling finish and the slab have a visible underside in the viewer.
 // Recess only their lower triangles, preserving the walking surface and stair void.
 function recess(mesh: THREE.Mesh, cuts: Cut[], bottom: number) {
-  const pos = mesh.geometry.attributes.position;
+  // The stair reveal has already been split off via the slab index.
+  // Iterating raw positions here would bring the concrete faces back.
+  const {
+    index,
+    attributes: { position: pos },
+  } = mesh.geometry;
   const out: number[] = [];
   function emit(poly: V[], lift = 0) {
     for (let j = 2; j < poly.length; j++)
       for (const p of [poly[0], poly[j - 1], poly[j]]) out.push(p.x, p.y + lift, p.z);
   }
-  for (let i = 0; i < pos.count; i += 3) {
-    const tri = [i, i + 1, i + 2].map((j) => new THREE.Vector3().fromBufferAttribute(pos, j));
+  for (let i = 0; i < (index?.count ?? pos.count); i += 3) {
+    const tri = [i, i + 1, i + 2].map((j) =>
+      new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(j) : j),
+    );
     if (tri.some((p) => Math.abs(p.y - bottom) > 0.0001)) {
       emit(tri);
       continue;

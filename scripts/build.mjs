@@ -3,8 +3,6 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { projectRoot, distDir } from "./paths.mjs";
-import { exportModel } from "./export.mjs";
-import { exportAi } from "./export-ai.mjs";
 
 const options = {
   absWorkingDir: projectRoot,
@@ -27,8 +25,7 @@ await fs.rm(distDir, { recursive: true, force: true });
 await fs.mkdir(distDir, { recursive: true });
 await fs.writeFile(path.join(distDir, ".nojekyll"), "");
 
-// Pages: cache code separately, preload static imports and fetch the scans
-// and exporter only on demand. All URLs resolve relative to the project root.
+// Keep scans and photo tools lazy. All URLs must work below the Pages project path.
 const { metafile } = await build({
   ...options,
   outdir: "dist/assets",
@@ -58,31 +55,6 @@ await fs.cp(path.join(projectRoot, "public/plans"), path.join(distDir, "plans"),
   recursive: true,
 });
 
-// The separate offline download also bundles dynamic imports. Each original
-// JPEG is shared by the preview and download link.
-const offline = await build({ ...options, outdir: "dist", format: "iife", write: false });
-let js = offline.outputFiles.find((file) => file.path.endsWith(".js")).text;
-for (const floor of ["floor-1", "floor-2"]) {
-  const image = await fs.readFile(path.join(distDir, "plans", `${floor}.jpg`));
-  const src = `./plans/${floor}.jpg`;
-  assert(js.includes(src), `Missing plan ${src}`);
-  js = js.replace(src, `data:image/jpeg;base64,${image.toString("base64")}`);
-}
-const posterPath = "./office-poster.webp";
-const poster = await fs.readFile(path.join(projectRoot, "public", posterPath));
-await fs.writeFile(path.join(distDir, posterPath), poster);
-assert(js.includes(posterPath), "Missing office poster");
-js = js.replace(posterPath, `data:image/webp;base64,${poster.toString("base64")}`);
-const css = offline.outputFiles.find((file) => file.path.endsWith(".css")).text;
-const html = document(
-  `<style>${css}</style>`,
-  `<script>${js.replaceAll("</script", "<\\/script")}</script>`,
-);
-assert(!html.includes("/plans/floor-"), "Reference plans must be embedded");
-assert(!/<script[^>]+src=/.test(html), "Scripts must be embedded");
-await fs.writeFile(path.join(distDir, "house-viewer.html"), html);
-await exportModel();
-await exportAi();
-console.log(
-  `Built dist/: Pages, standalone viewer (${Buffer.byteLength(html)} bytes), GLB, OBJ and editable JSON.`,
-);
+const poster = "office-poster.webp";
+await fs.copyFile(path.join(projectRoot, "public", poster), path.join(distDir, poster));
+console.log("Built the viewer for GitHub Pages in dist/");

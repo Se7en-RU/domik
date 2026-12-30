@@ -10,6 +10,7 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `
       export {createOfficeWalls,officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
+      export {finishStairSlabReveal} from "./app/stair-finish";
       export { installCurtainPockets } from "./app/curtain-pockets";
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
       export { createInteriorScene } from "./app/interior-scene";
@@ -495,4 +496,27 @@ test("Curtain tracks reach the radiators downstairs and cover three complete wal
       );
     }
   }
+});
+
+test("recessed curtain tracks do not restore the concrete faces behind stair plaster", () => {
+  const { root, floors } = buildHouse(spec);
+  const reveal = module.exports.finishStairSlabReveal(root, spec);
+  module.exports.installCurtainPockets(spec, floors);
+  root.updateMatrixWorld(true);
+  const { x, z, width, depth } = spec.stairVoid;
+  const ray = new THREE.Raycaster(
+    new THREE.Vector3(
+      x + width / 2,
+      floors[2].position.y - spec.parameters.slabThickness / 2,
+      z + depth * 0.42,
+    ),
+    new THREE.Vector3(-1, 0, 0),
+    0,
+    width / 2 + 0.01,
+  );
+  const hits = ray.intersectObjects([reveal, root.getObjectByName("F2-SLAB")], false);
+  assert.deepEqual(
+    hits.map((h) => h.object.name),
+    [reveal.name],
+  );
 });
