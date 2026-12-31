@@ -55,10 +55,13 @@ function noise(x: number, y: number, salt: number, period = 0) {
     b = y - yi;
   const u = a * a * (3 - 2 * a),
     v = b * b * (3 - 2 * b);
-  const cell = (cx: number, cy: number) =>
-    hash((period ? mod(cx, period) : cx) + salt, (period ? mod(cy, period) : cy) + salt * 13);
-  const lo = THREE.MathUtils.lerp(cell(xi, yi), cell(xi + 1, yi), u);
-  const hi = THREE.MathUtils.lerp(cell(xi, yi + 1), cell(xi + 1, yi + 1), u);
+  // Wrap the four lattice corners once. Most board samples do not wrap.
+  const x0 = (period ? mod(xi, period) : xi) + salt;
+  const x1 = (period ? mod(xi + 1, period) : xi + 1) + salt;
+  const y0 = (period ? mod(yi, period) : yi) + salt * 13;
+  const y1 = (period ? mod(yi + 1, period) : yi + 1) + salt * 13;
+  const lo = THREE.MathUtils.lerp(hash(x0, y0), hash(x1, y0), u);
+  const hi = THREE.MathUtils.lerp(hash(x0, y1), hash(x1, y1), u);
   return THREE.MathUtils.lerp(lo, hi, v);
 }
 
@@ -66,11 +69,16 @@ function noise(x: number, y: number, salt: number, period = 0) {
 // so the grain turns with each herringbone board and the bevel responds to light.
 function normalTexture(height: Float32Array, size: number, gain: number) {
   const pixels = new Uint8Array(size * size * 4);
-  const value = (x: number, y: number) => height[mod(x, size) + mod(y, size) * size];
+
   for (let y = 0; y < size; y++) {
+    const previous = ((y + size - 1) % size) * size,
+      next = ((y + 1) % size) * size;
+    const row = y * size;
     for (let x = 0; x < size; x++) {
-      const dx = (value(x - 1, y) - value(x + 1, y)) * gain;
-      const dy = (value(x, y - 1) - value(x, y + 1)) * gain;
+      const dx =
+        (height[row + (x === 0 ? size - 1 : x - 1)] - height[row + (x === size - 1 ? 0 : x + 1)]) *
+        gain;
+      const dy = (height[previous + x] - height[next + x]) * gain;
       const len = Math.hypot(dx, dy, 1);
       const offset = (y * size + x) * 4;
       pixels[offset] = 128 + (dx / len) * 127;
@@ -89,6 +97,20 @@ function oakTextures() {
   const height = new Float32Array(size * size);
   const directionSize = 384;
   const direction = new Uint8Array(directionSize * directionSize * 4);
+  // The atlas repeats a fixed grid of board starts. Compute their colour
+  // and knot parameters once, not for each of the 589,824 texels.
+  const boards = Array.from({ length: PERIOD * PERIOD }, (_, index) => {
+    const i = index % PERIOD,
+      j = Math.floor(index / PERIOD);
+    return {
+      salt: 39 + i * 19 + j * 57,
+      seed: hash(i, j),
+      boardColor: (noise(i * 5, j * 5, 517) - 0.5) * 19,
+      warm: (hash(i + 73, j - 13) - 0.5) * 18,
+      knotX: 0.38 + hash(i, j + 141) * 3.2,
+      knotY: 0.18 + hash(i + 111, j) * 0.64,
+    };
+  });
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const u = ((px + 0.5) * PERIOD) / size,
@@ -101,19 +123,18 @@ function oakTextures() {
       const width = horizontal ? v - y : u - x;
       const i = mod(horizontal ? x - n : x, PERIOD);
       const j = mod(horizontal ? y : y - (n - 4), PERIOD);
-      const salt = 39 + i * 19 + j * 57;
-      const seed = hash(i, j);
-      const boardColor = (noise(i * 5, j * 5, 517) - 0.5) * 19;
-      const warm = (hash(i + 73, j - 13) - 0.5) * 18;
+      const { salt, seed, boardColor, warm, knotX, knotY } = boards[j * PERIOD + i];
       const seam = Math.min(run, 4 - run, width, 1 - width);
       const joint = 1 - THREE.MathUtils.smoothstep(seam, 0.006, 0.032);
       const bevel = 1 - THREE.MathUtils.smoothstep(seam, 0.015, 0.057);
       const kink = (noise(run * 0.78, width * 2.8, salt) - 0.5) * 0.15;
-      const knotX = 0.38 + hash(i, j + 141) * 3.2;
-      const knotY = 0.18 + hash(i + 111, j) * 0.64;
-      const dist = Math.hypot((run - knotX) * 2.2, (width - knotY) * 8.6);
-      const knotAmount = seed > 0.68 ? Math.exp(-dist * 1.15) : 0;
-      const rings = Math.sin(dist * 16 + seed * 8) * knotAmount;
+      let knotAmount = 0,
+        rings = 0;
+      if (seed > 0.68) {
+        const dist = Math.hypot((run - knotX) * 2.2, (width - knotY) * 8.6);
+        knotAmount = Math.exp(-dist * 1.15);
+        rings = Math.sin(dist * 16 + seed * 8) * knotAmount;
+      }
       const annual = noise(run * 0.64, (width + kink + rings * 0.04) * 21, salt + 19);
       const vessels = noise(run * 4.8, (width + kink * 0.75) * 56, salt + 27);
       const fibre = noise(run * 1.3, (width + kink) * 84, salt + 3);

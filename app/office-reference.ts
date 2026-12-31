@@ -4,9 +4,37 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type model from "../lib/house.json";
 import { configureHouseMaterial } from "./realistic-materials";
 import { roomWallFaces } from "../lib/dimensions.mjs";
+import { rememberContactParts } from "./static-parts";
 import { OFFICE_GRAY } from "./interior-design";
 
 const OFFICE = "F1-OFFICE";
+
+// A section through the bookcase: horizontal UV is depth into the shelf,
+// vertical UV is floor-relative height. Bake all five strips once so that
+// the glow is distributed across every bay without adding lights per shelf.
+function shelfLighting(depth: number, top: number, lower: number, pitch: number, rows: number) {
+  const width = 64,
+    height = 384;
+  const pixels = new Uint8Array(width * height * 4);
+  for (let j = 0; j < height; j++) {
+    const y = ((j + 0.5) * top) / height - lower;
+    if (y < 0 || y >= rows * pitch) continue;
+    const dy = pitch - (y % pitch);
+    for (let i = 1; i < width; i++) {
+      const x = (depth * (i + 0.5)) / width;
+      const dx = x - 0.132;
+      const spread = 0.1 + 0.72 * dy;
+      const light = (0.2 + 0.8 / (1 + (dx * dx) / (spread * spread))) / (1 + dy * dy * 27);
+      const power = 255 * light * THREE.MathUtils.smoothstep(x, 0, 0.08);
+      pixels.set([power, power * 0.58, power * 0.28, 255], (j * width + i) * 4);
+    }
+  }
+  const map = new THREE.DataTexture(pixels, width, height);
+  map.channel = 1;
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
 // Structural triangles can span multiple rooms. Use the measured inside
 // perimeter instead, with local X along each face and +Z into the office.
@@ -257,6 +285,14 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   }
 
   function emit(group: THREE.Group, mat: THREE.Material, geom: THREE.BufferGeometry) {
+    if (mat instanceof THREE.MeshStandardMaterial && mat.lightMap) {
+      const p = geom.getAttribute("position");
+      const uv = new THREE.BufferAttribute(new Float32Array(p.count * 2), 2);
+      for (let i = 0; i < p.count; i++) {
+        uv.setXY(i, (xFront - p.getX(i)) / (xFront - xBack), p.getY(i) / top);
+      }
+      geom.setAttribute("uv1", uv);
+    }
     const mesh = new THREE.Mesh(geom, mat);
     const kind = group === furniture ? "furniture" : "office-reference-finish";
     mesh.userData = { floor: 1, roomId: OFFICE, kind, officeReference: true };
@@ -327,6 +363,13 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
   // Stop the moving fronts before the worktop, leaving a fixed end panel.
   const panelStart = deskFront - 0.06;
   const bay = (panelStart - zStart) / bayCount;
+  const shelfCount = 5;
+  const pitchY = (displayTop - lower) / shelfCount;
+  const shelfMap = shelfLighting(xFront - xBack, top, lower, pitchY, shelfCount);
+  for (const mat of [carcass, graphite, matte, ivory, ...bookColors]) {
+    mat.lightMap = shelfMap;
+    mat.lightMapIntensity = 6.2;
+  }
   const panel = add(
     furniture,
     graphite,
@@ -340,7 +383,6 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
     true,
   );
   if (panel) panel.name = "Кабинет · глухая секция у стола";
-  const pitchY = (displayTop - lower) / 5;
   box(
     furniture,
     graphite,
@@ -401,7 +443,7 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
       bay - 0.062,
     );
 
-    for (let s = 0; s < 5; s++) {
+    for (let s = 0; s < shelfCount; s++) {
       const y = lower + s * pitchY;
       box(furniture, carcass, xBack + 0.258, y + 0.012, z, 0.465, 0.025, bay - 0.024);
       box(furniture, ember, xFront - 0.132, y + pitchY - 0.022, z, 0.012, 0.005, bay - 0.068);
@@ -836,14 +878,9 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
       ceilingLights.add(spot, spot.target);
     }
   }
-  function ambientAccent(x: number, y: number, z: number, intensity: number, reach: number) {
-    const light = new THREE.PointLight(0xffc081, intensity, reach, 2);
-    light.position.set(x, y, z);
-    furnitureLights.add(light);
-  }
-  ambientAccent(xFront + 0.025, 1.26, zStart + 1.5 * bay, 0.22, 0.85);
-  ambientAccent(xFront + 0.025, 2.12, zStart + 3.5 * bay, 0.26, 0.88);
-  ambientAccent(centre, dh - 0.111, screenZ - 0.12, 0.36, 0.68);
+  const deskLight = new THREE.PointLight(0xffc081, 0.36, 0.68, 2);
+  deskLight.position.set(centre, dh - 0.111, screenZ - 0.12);
+  furnitureLights.add(deskLight);
 
   for (const [group, byMaterial] of batches)
     for (const [material, geometries] of byMaterial) {
@@ -852,7 +889,8 @@ export function createOfficeReference(spec: typeof model, poster: THREE.Texture)
         for (const geometry of geometries) emit(group, material, geometry);
         continue;
       }
-      emit(group, material, merged);
+      const mesh = emit(group, material, merged);
+      if (mesh.castShadow) rememberContactParts(mesh, geometries);
       for (const geometry of geometries) geometry.dispose();
     }
   for (const item of [wardrobe, desk, chair]) replacedIds.add(item.id);

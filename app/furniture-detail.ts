@@ -172,23 +172,83 @@ function seating(parent: THREE.Group, w: number, h: number, d: number) {
   }
 }
 
+// Build the L from the actual cabinet anchors. The long leg includes the
+// dishwasher and hob. Partial room fixtures can still use separate tops.
+function kitchenRun(groups: Map<string, THREE.Group>) {
+  const run = groups.get("F1-FUR-KITCHEN-RUN");
+  const side = groups.get("F1-FUR-KITCHEN-RETURN");
+  const corner = groups.get("F1-FUR-KITCHEN-CORNER");
+  const hob = groups.get("F1-FUR-HOB-BASE");
+  const washer = groups.get("F1-FUR-DISHWASHER");
+  if (!run || !side || !corner || !hob || !washer || !groups.has("F1-FUR-SINK")) return;
+  const [width, height, depth] = run.userData.size;
+  let end = width / 2;
+  for (const next of [washer, hob, corner]) {
+    const [w, h] = next.userData.size;
+    const offset = run.worldToLocal(next.getWorldPosition(new THREE.Vector3()));
+    if (Math.abs(offset.x - w / 2 - end) > 0.012 || Math.abs(offset.z) > 0.012 || h !== height)
+      return;
+    end = offset.x + w / 2;
+  }
+  const [length, h, d] = side.userData.size;
+  const offset = run.worldToLocal(side.getWorldPosition(new THREE.Vector3()));
+  if (
+    Math.abs(offset.x + d / 2 - end) > 0.012 ||
+    Math.abs(offset.z - length / 2 - depth / 2) > 0.012 ||
+    h !== height
+  )
+    return;
+  return {
+    end,
+    turn: offset.x - d / 2,
+    tip: offset.z + length / 2,
+    covered: new Set([side, corner, hob, washer]),
+  };
+}
+
 function slabWithCutout(
-  box: ReturnType<typeof workshop>["box"],
+  put: ReturnType<typeof workshop>["put"],
   stone: THREE.MeshStandardMaterial,
   w: number,
   d: number,
   y: number,
   height: number,
   outer: { x: number; z: number; w: number; d: number },
+  run: ReturnType<typeof kitchenRun>,
 ) {
-  const minX = outer.x - outer.w / 2,
-    maxX = outer.x + outer.w / 2;
-  const minZ = outer.z - outer.d / 2,
-    maxZ = outer.z + outer.d / 2;
-  box(stone, (minX - w / 2) / 2, y, 0, minX + w / 2, height, d, 0.003, "joinery");
-  box(stone, (maxX + w / 2) / 2, y, 0, w / 2 - maxX, height, d, 0.003, "joinery");
-  box(stone, outer.x, y, (minZ - d / 2) / 2, outer.w, height, minZ + d / 2, 0.003, "joinery");
-  box(stone, outer.x, y, (maxZ + d / 2) / 2, outer.w, height, d / 2 - maxZ, 0.003, "joinery");
+  // A single worktop, with a proper opening under the lip of the sink.
+  // Extrusion is in +Z before rotating the top into the horizontal plane.
+  const bevel = 0.0025;
+  const top = new THREE.Shape();
+  const start = -w / 2 + bevel,
+    end = (run?.end ?? w / 2) - bevel,
+    inset = d / 2 - bevel;
+  // A small nosing clears the dishwasher front and hides the case underneath.
+  const overhang = 0.014;
+  top.moveTo(start, inset);
+  top.lineTo(end, inset);
+  if (run) {
+    top.lineTo(end, -run.tip + bevel);
+    top.lineTo(run.turn + bevel - overhang, -run.tip + bevel);
+    top.lineTo(run.turn + bevel - overhang, -inset - overhang);
+  } else top.lineTo(end, -inset - overhang);
+  top.lineTo(start, -inset - overhang);
+  top.closePath();
+  top.holes.push(
+    new THREE.Path(
+      roundedLoop(outer.w + 0.009, outer.d + 0.009, 0.05).map(
+        (p) => new THREE.Vector2(p.x + outer.x, p.y - outer.z),
+      ),
+    ),
+  );
+  const geometry = new THREE.ExtrudeGeometry(top, {
+    depth: height - 2 * bevel,
+    bevelSegments: 2,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+  });
+  geometry.rotateX(-Math.PI / 2);
+  put(geometry, stone, 0, y - height / 2 + bevel, 0, "joinery").userData.concave = true;
 }
 
 function cabinetry(
@@ -196,9 +256,10 @@ function cabinetry(
   w: number,
   h: number,
   d: number,
+  run: ReturnType<typeof kitchenRun>,
   sink?: { x: number; z: number; w: number; d: number },
 ) {
-  const { box } = workshop(parent);
+  const { box, put } = workshop(parent);
   const upper = parent.name.endsWith("-UPPER");
   const island = parent.name.endsWith("-ISLAND");
   const carcass = mat(0xccc6ba, 0.87);
@@ -222,20 +283,21 @@ function cabinetry(
       d - 0.018,
       0.005,
     );
-    slabWithCutout(box, worktop, w, d, h - top / 2, top, sink);
+    slabWithCutout(put, worktop, w, d, h - top / 2, top, sink, run);
   } else {
     box(carcass, 0, toe + bodyHigh / 2, -0.009, w - 0.016, bodyHigh, d - 0.021, 0.004);
-    box(
-      upper ? front : worktop,
-      0,
-      h - top / 2,
-      0,
-      w,
-      top,
-      d,
-      0.006,
-      upper ? undefined : "joinery",
-    );
+    if (!run?.covered.has(parent))
+      box(
+        upper ? front : worktop,
+        0,
+        h - top / 2,
+        0,
+        w,
+        top,
+        d,
+        0.006,
+        upper ? undefined : "joinery",
+      );
   }
   const modules = Math.max(1, Math.round(w / (island ? 0.42 : 0.6)));
   const pitch = w / modules;
@@ -254,6 +316,82 @@ function cabinetry(
   }
 }
 
+// Follow a single rounded profile from the rim down into the bowl. Shared
+// vertices keep the reflection continuous around the corners and lip.
+function formedBasin(
+  rings: { w: number; d: number; r: number; y: number; offset?: number }[],
+  bottom: number,
+) {
+  const offsets = rings.map((r) => roundedLoop(r.w, r.d, r.r));
+  const size = offsets[0].length;
+  const positions: number[] = [],
+    indices: number[] = [];
+  rings.forEach((r, row) => {
+    offsets[row].forEach((p, i) => {
+      positions.push(p.x + (r.offset ?? 0), r.y, p.y);
+      if (row < rings.length - 1) {
+        const a = row * size + i,
+          b = row * size + ((i + 1) % size);
+        indices.push(a, a + size, b, a + size, b + size, b);
+      }
+    });
+  });
+  const last = (rings.length - 1) * size;
+  const center = positions.length / 3;
+  positions.push(0, bottom, 0);
+  for (let i = 0; i < size; i++) indices.push(last + i, center, last + ((i + 1) % size));
+  const bowl = new THREE.BufferGeometry();
+  bowl.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  bowl.setIndex(indices);
+  bowl.computeVertexNormals();
+  return bowl;
+}
+
+function bathtub(parent: THREE.Group, w: number, h: number, d: number) {
+  const { put } = workshop(parent);
+  const enamel = new THREE.MeshPhysicalMaterial({
+    color: 0xf8f7f3,
+    roughness: 0.27,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.18,
+  });
+  const chrome = mat(0xc1c5c6, 0.2, 0.76);
+  const gasket = mat(0x474446, 0.6);
+  // Local -X faces the projecting tiled apron. Carry the porcelain over it
+  // in one piece and leave space under the leading edge for the strip.
+  const ledge = 0.074;
+  const bottom = h - 0.405;
+  const shell = formedBasin(
+    [
+      { w, d, r: 0.008, y: 0 },
+      { w, d, r: 0.008, y: h - 0.015 },
+      { w: w + ledge, d, r: 0.008, y: h - 0.014, offset: -ledge / 2 },
+      { w: w + ledge, d, r: 0.008, y: h - 0.004, offset: -ledge / 2 },
+      { w: w + ledge - 0.007, d: d - 0.007, r: 0.008, y: h, offset: -ledge / 2 },
+      { w: w - 0.13, d: d - 0.166, r: 0.087, y: h },
+      { w: w - 0.15, d: d - 0.186, r: 0.096, y: h - 0.004 },
+      { w: w - 0.162, d: d - 0.202, r: 0.102, y: h - 0.018 },
+      { w: w - 0.215, d: d - 0.33, r: 0.14, y: bottom + 0.077 },
+      { w: w - 0.241, d: d - 0.373, r: 0.15, y: bottom + 0.035 },
+      { w: w - 0.285, d: d - 0.435, r: 0.16, y: bottom + 0.009 },
+      { w: w - 0.34, d: d - 0.5, r: 0.17, y: bottom },
+    ],
+    bottom,
+  );
+  put(shell, enamel).userData.concave = true;
+  const end = d / 2 - 0.36;
+  put(new THREE.CylinderGeometry(0.039, 0.039, 0.006, 32), gasket, 0, bottom + 0.002, end);
+  put(new THREE.CylinderGeometry(0.034, 0.036, 0.007, 32), chrome, 0, bottom + 0.006, end);
+  const overflow = put(
+    new THREE.CylinderGeometry(0.034, 0.034, 0.016, 32),
+    chrome,
+    0,
+    h - 0.097,
+    d / 2 - 0.119,
+  );
+  overflow.rotation.x = Math.PI / 2 + 0.18;
+}
+
 function basin(parent: THREE.Group, w: number, h: number, d: number) {
   const { put, box } = workshop(parent);
   const steel = new THREE.MeshPhysicalMaterial({
@@ -269,29 +407,8 @@ function basin(parent: THREE.Group, w: number, h: number, d: number) {
     { w: w * 0.81, d: d * 0.7, r: 0.067, y: h - 0.076 },
     { w: w * 0.68, d: d * 0.58, r: 0.072, y: h - 0.116 },
   ];
-  const offsets = rings.map((r) => roundedLoop(r.w, r.d, r.r));
-  const size = offsets[0].length;
-  const positions: number[] = [],
-    indices: number[] = [];
-  rings.forEach((r, row) => {
-    offsets[row].forEach((p, i) => {
-      positions.push(p.x, r.y, p.y + 0.011);
-      if (row < rings.length - 1) {
-        const a = row * size + i,
-          b = row * size + ((i + 1) % size);
-        indices.push(a, b, a + size, a + size, b, b + size);
-      }
-    });
-  });
-  const last = (rings.length - 1) * size;
-  const center = positions.length / 3;
-  positions.push(0, h - 0.119, 0.011);
-  for (let i = 0; i < size; i++) indices.push(last + i, last + ((i + 1) % size), center);
-  const bowl = new THREE.BufferGeometry();
-  bowl.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  bowl.setIndex(indices);
-  bowl.computeVertexNormals();
-  put(bowl, steel);
+  const bowl = formedBasin(rings, h - 0.119);
+  put(bowl, steel, 0, 0, 0.011).userData.concave = true;
   put(new THREE.CylinderGeometry(0.035, 0.035, 0.007, 22), steel, 0, h - 0.114, 0.039);
   put(new THREE.CylinderGeometry(0.023, 0.023, 0.009, 18), drain, 0, h - 0.111, 0.039);
   put(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 20), steel, 0, h, -d * 0.411);
@@ -333,7 +450,7 @@ function basin(parent: THREE.Group, w: number, h: number, d: number) {
 }
 
 function cooktop(parent: THREE.Group, w: number, h: number, d: number) {
-  const { box, put } = workshop(parent);
+  const { box } = workshop(parent);
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x171718,
     roughness: 0.23,
@@ -341,28 +458,58 @@ function cooktop(parent: THREE.Group, w: number, h: number, d: number) {
     clearcoat: 1,
     clearcoatRoughness: 0.21,
   });
-  const print = mat(0x62615d, 0.75);
   const brushed = mat(0x666765, 0.31, 0.65);
   box(brushed, 0, h - 0.009, 0, w, 0.014, d, 0.004);
-  box(glass, 0, h, 0, w - 0.011, 0.008, d - 0.011, 0.003);
+  const surface = box(glass, 0, h, 0, w - 0.011, 0.008, d - 0.011, 0.003);
+  if (!surface) return;
+  // Print directly on the glass. Mip filtering keeps the two-millimetre
+  // circles continuous at grazing angles without floating decals.
+  const size = 512;
+  const pixels = new Uint8Array(size * size * 4);
+  const base = glass.color.getHex();
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = base >> 16;
+    pixels[i + 1] = (base >> 8) & 255;
+    pixels[i + 2] = base & 255;
+    pixels[i + 3] = 255;
+  }
+  function mark(x: number, z: number, radius: number, stroke: number) {
+    const cx = (0.5 + x / w) * size,
+      cy = (0.5 + z / d) * size;
+    const rx = Math.ceil(((radius + stroke) * size) / w) + 1,
+      ry = Math.ceil(((radius + stroke) * size) / d) + 1;
+    for (let j = Math.max(0, Math.floor(cy - ry)); j < Math.min(size, cy + ry); j++)
+      for (let i = Math.max(0, Math.floor(cx - rx)); i < Math.min(size, cx + rx); i++) {
+        const dx = ((i + 0.5 - cx) * w) / size,
+          dy = ((j + 0.5 - cy) * d) / size;
+        const edge = Math.abs(Math.sqrt(dx * dx + dy * dy) - radius) - stroke;
+        const alpha = THREE.MathUtils.clamp(0.5 - (edge * size) / w, 0, 1);
+        const k = (j * size + i) * 4;
+        for (let c = 0; c < 3; c++) pixels[k + c] += alpha * (94 - pixels[k + c]);
+      }
+  }
+  // The working side is -X along this wall.
   for (const [x, z, r] of [
-    [-w * 0.24, -d * 0.24, 0.071],
-    [w * 0.24, -d * 0.24, 0.091],
-    [-w * 0.24, d * 0.16, 0.096],
-    [w * 0.24, d * 0.16, 0.068],
-  ]) {
-    const ring = put(new THREE.RingGeometry(r - 0.001, r + 0.001, 64), print, x, h + 0.0041, z);
-    ring.rotation.x = -Math.PI / 2;
-    ring.castShadow = false;
-    ring.material.polygonOffset = true;
-    ring.material.polygonOffsetFactor = -1;
-    ring.material.polygonOffsetUnits = -1;
-  }
-  for (const x of [-w * 0.23, -w * 0.14, 0, w * 0.11, w * 0.23]) {
-    const key = put(new THREE.CircleGeometry(0.0045, 10), print, x, h + 0.0041, d * 0.39);
-    key.rotation.x = -Math.PI / 2;
-    key.castShadow = false;
-  }
+    [w * 0.24, -d * 0.24, 0.071],
+    [w * 0.24, d * 0.24, 0.091],
+    [-w * 0.16, -d * 0.24, 0.096],
+    [-w * 0.16, d * 0.24, 0.068],
+  ])
+    mark(x, z, r, 0.001);
+  for (const z of [-0.23, -0.14, 0, 0.11, 0.23]) mark(-w * 0.39, d * z, 0, 0.0045);
+  const print = new THREE.DataTexture(pixels, size, size);
+  print.colorSpace = THREE.SRGBColorSpace;
+  print.minFilter = THREE.LinearMipmapLinearFilter;
+  print.magFilter = THREE.LinearFilter;
+  print.anisotropy = 8;
+  print.generateMipmaps = true;
+  print.needsUpdate = true;
+  glass.map = print;
+  glass.color.set(0xffffff);
+  surface.userData.baseColor = glass.color.clone();
+  const { position, uv } = surface.geometry.attributes;
+  for (let i = 0; i < position.count; i++)
+    uv.setXY(i, 0.5 + position.getX(i) / w, 0.5 + position.getZ(i) / d);
 }
 
 function floorLamp(parent: THREE.Group, w: number, h: number) {
@@ -537,6 +684,7 @@ const detailBuilders = new Map([
   ["F1-FUR-BATH-VANITY", vanity],
   ["F2-FUR-BATH-VANITY", vanity],
   ["F2-FUR-SHOWER-VANITY", vanity],
+  ["F2-FUR-BATH-TUB", bathtub],
   ["F1-FUR-SINK", basin],
   ["F1-FUR-HOB", cooktop],
 ]);
@@ -548,6 +696,8 @@ export function detailLivingKitchenFurniture(root: THREE.Object3D): void {
     if (object instanceof THREE.Group && object.userData.furnitureId === object.name)
       groups.set(object.name, object);
   });
+  const run = kitchenRun(groups);
+  if (run) for (const group of run.covered) group.userData.sharedWorktop = true;
   for (const [id, group] of groups) {
     const build = detailBuilders.get(id);
     if (!sofaIds.has(id) && !cabinetIds.has(id) && !build) continue;
@@ -573,7 +723,7 @@ export function detailLivingKitchenFurniture(root: THREE.Object3D): void {
         const [sw, , sd] = sinkGroup.userData.size as [number, number, number];
         opening = { x: p.x, z: p.z + 0.011, w: sw * 0.87, d: sd * 0.76 };
       }
-      cabinetry(group, w, h, d, opening);
+      cabinetry(group, w, h, d, run, opening);
     }
   }
 }

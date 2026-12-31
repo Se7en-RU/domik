@@ -10,6 +10,9 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `
       export {createOfficeWalls,officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
+      export { detailLivingKitchenFurniture } from "./app/furniture-detail";
+      export { applyKitchenReference } from "./app/kitchen-reference";
+      export { forEachContact } from "./app/static-parts";
       export {finishStairSlabReveal} from "./app/stair-finish";
       export { installCurtainPockets } from "./app/curtain-pockets";
       export { createReferenceSurfaces } from "./app/bedroom-surfaces";
@@ -519,4 +522,51 @@ test("recessed curtain tracks do not restore the concrete faces behind stair pla
     hits.map((h) => h.object.name),
     [reveal.name],
   );
+});
+
+test("countertop is continuous across the dishwasher, cooktop and corner but open at the sink", () => {
+  const { root } = buildHouse(spec);
+  module.exports.detailLivingKitchenFurniture(root);
+  module.exports.applyKitchenReference(root, spec);
+  root.updateMatrixWorld(true);
+  const run = root.getObjectByName("F1-FUR-KITCHEN-RUN");
+  const slab = run.children.find((m) => m.geometry?.type === "ExtrudeGeometry");
+  assert.ok(slab?.userData.concave);
+  const hit = (x, z) =>
+    new THREE.Raycaster(new THREE.Vector3(x, 1, z), new THREE.Vector3(0, -1, 0)).intersectObject(
+      slab,
+    )[0];
+  assert.equal(hit(8.41, 2.05), undefined);
+  assert.equal(hit(7.5, 2.5), undefined);
+  for (const [x, z] of [
+    [8.39, 1],
+    [8.39, 2.66],
+    [8.39, 3.26],
+    [8.4, 3.85],
+    [7, 3.85],
+  ]) {
+    assert.ok(Math.abs(hit(x, z).point.y - 0.89) < 1e-5);
+  }
+  const hob = root.getObjectByName("F1-FUR-HOB");
+  assert.equal(hob.children.length, 2);
+  assert.ok(hob.children.some((m) => m.material.map?.generateMipmaps));
+});
+
+test("office shelf light follows the cabinet and separate shelves leave open space", () => {
+  const { furniture } = module.exports.createOfficeReference(spec, new THREE.Texture());
+  furniture.updateMatrixWorld(true);
+  const lit = furniture.children.filter((m) => m.material.lightMap);
+  assert.ok(lit.length > 1);
+  assert.equal(new Set(lit.map((m) => m.material.lightMap)).size, 1);
+  let shelves = 0;
+  for (const mesh of lit) {
+    const attrs = mesh.geometry.attributes;
+    assert.equal(attrs.uv1.count, attrs.position.count);
+    assert.equal(mesh.material.lightMap.channel, 1);
+    module.exports.forEachContact(mesh, (b) => {
+      const size = b.getSize(new THREE.Vector3());
+      if (b.min.y > 0.7 && size.x > 0.4 && size.z > 0.25 && size.y < 0.03) shelves++;
+    });
+  }
+  assert.equal(shelves, 25);
 });

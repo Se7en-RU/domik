@@ -238,7 +238,7 @@ export function applyKitchenReference(root: THREE.Object3D, spec: typeof house) 
         }
       }
     }
-    if (id.endsWith("-DISHWASHER")) {
+    if (id.endsWith("-DISHWASHER") && !group.userData.sharedWorktop) {
       box(group, wood, 0, h - 0.018, 0, w, 0.037, d, 0.004, "joinery");
     }
   }

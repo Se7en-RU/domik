@@ -194,7 +194,16 @@ test("upstairs bath keeps the window clear, floats the vanity and directs three 
     assert.ok(vanity.containsPoint(light.target.getWorldPosition(new THREE.Vector3())));
     assert.ok(light.position.distanceTo(light.target.position) < light.distance);
   }
-  const tub = bounds(root.getObjectByName("F2-FUR-BATH-TUB"));
+  const bathtub = root.getObjectByName("F2-FUR-BATH-TUB");
+  const tub = bounds(bathtub);
+  const shell = bathtub.children.find((m) => m.userData.concave);
+  const heightAt = (x, z) =>
+    new THREE.Raycaster(
+      new THREE.Vector3(x, level + 1, z),
+      new THREE.Vector3(0, -1, 0),
+    ).intersectObject(shell)[0].point.y - level;
+  assert.ok(heightAt(7.66, 7.004) < 0.21);
+  assert.ok(Math.abs(heightAt(7.66, 6.65) - 0.6) < 1e-5);
   const strips = group.children.filter((m) => m.name.startsWith("F2-BATH:strip"));
   assert.equal(strips.length, 3);
   for (const strip of strips)

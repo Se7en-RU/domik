@@ -180,18 +180,25 @@ function distantTrees(dense: boolean, shade: (x: number, z: number, radius: numb
         depth - 1,
       );
   }
+  const rootX = 187,
+    rootY = 342;
   for (const [angle, span] of [
     [-1.6, 88],
     [-2.08, 70],
     [-1.02, 65],
   ])
-    twig(187, 342, angle, span, 6);
+    twig(rootX, rootY, angle, span, 6);
   const canopy = new THREE.CanvasTexture(canvas);
   canopy.colorSpace = THREE.SRGBColorSpace;
   canopy.generateMipmaps = true;
   canopy.minFilter = THREE.LinearMipmapLinearFilter;
   const foliage = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(3.2, 3.2),
+    // Place the pivot at the first inked twig, not at the image centre.
+    new THREE.PlaneGeometry(3.2, 3.2).translate(
+      3.2 * (0.5 - rootX / canvas.width),
+      3.2 * (rootY / canvas.height - 0.5),
+      0,
+    ),
     new THREE.MeshBasicMaterial({
       map: canopy,
       side: THREE.DoubleSide,
@@ -203,7 +210,7 @@ function distantTrees(dense: boolean, shade: (x: number, z: number, radius: numb
   foliage.name = "Distant foliage silhouettes";
   const stems = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.045, 0.105, 1, 5),
-    new THREE.MeshBasicMaterial({ color: "#726650", fog: true }),
+    new THREE.MeshBasicMaterial({ color: "#594b39", fog: true }),
     dense ? 178 : 135,
   );
   stems.name = "Distant tree silhouettes";
@@ -215,6 +222,7 @@ function distantTrees(dense: boolean, shade: (x: number, z: number, radius: numb
   const warm = new THREE.Color("#92936c");
   const distant = new THREE.Color("#657c78");
   const hue = new THREE.Color();
+  const trunk = new THREE.Matrix4();
   let crowns = 0;
   let trees = 0;
   // The near belt has deliberate openings; more continuous woodland sits
@@ -245,22 +253,27 @@ function distantTrees(dense: boolean, shade: (x: number, z: number, radius: numb
         matrix.scale.set(1, height * 0.76, 1);
         matrix.rotation.set(0, 0, (rand() - 0.5) * 0.035);
         matrix.updateMatrix();
-        stems.setMatrixAt(trees++, matrix.matrix);
+        trunk.copy(matrix.matrix);
+        stems.setMatrixAt(trees++, trunk);
         hue
           .copy(cool)
           .lerp(warm, rand() * 0.68)
           .lerp(distant, layer * 0.41);
         for (let limb = 0; limb < sprays; limb++) {
+          // Branches always start on the tilted stem, even in a side view.
+          // Keep the original random sequence so other trees stay in place.
           const angle = limb * 2.4 + rand() * 0.63;
-          const offset = limb === 0 ? 0 : radius * (0.4 + rand() * 0.48);
+          const lean = limb === 0 ? 0 : Math.cos(angle) * (0.52 + rand() * 0.46);
           const size = radius * (limb === 0 ? 1.04 : 0.52 + rand() * 0.27);
-          matrix.position.set(
-            x + Math.cos(angle) * offset,
-            foot + height * (limb === 0 ? 0.71 : 0.37 + rand() * 0.42),
-            z + Math.sin(angle) * offset,
+          const joint = limb === 0 ? 0.43 : 0.23 + rand() * 0.45;
+          matrix.position.set(0, joint / 0.76 - 0.5, 0).applyMatrix4(trunk);
+          matrix.scale.set(size, size * (0.87 + rand() * 0.24), size);
+          matrix.rotation.set(
+            0,
+            heading + (rand() - 0.5) * 0.65,
+            lean + (rand() - 0.5) * 0.23,
+            "YXZ",
           );
-          matrix.scale.set(size, size * (1.01 + rand() * 0.31), size);
-          matrix.rotation.set(0, heading + (rand() - 0.5) * 0.43, (rand() - 0.5) * 0.62, "YXZ");
           matrix.updateMatrix();
           foliage.setMatrixAt(crowns, matrix.matrix);
           foliage.setColorAt(

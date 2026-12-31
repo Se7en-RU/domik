@@ -1,8 +1,20 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-type Part = { bounds: THREE.Box3; local: THREE.Matrix4 };
+type Part = { bounds: THREE.Box3; local?: THREE.Matrix4 };
 const parts = new WeakMap<THREE.Mesh, Part[]>();
+
+// The office builder has already transformed each piece into parent space.
+// Preserve the individual boxes before discarding the merged source buffers.
+export function rememberContactParts(mesh: THREE.Mesh, geometries: THREE.BufferGeometry[]) {
+  parts.set(
+    mesh,
+    geometries.map((geometry) => {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      return { bounds: geometry.boundingBox! };
+    }),
+  );
+}
 
 // An armchair's legs must cast four separate contacts, even after batching.
 // Use the original local boxes rather than inflating a rotated aggregate.
@@ -16,7 +28,11 @@ export function forEachContact(mesh: THREE.Mesh, visit: (box: THREE.Box3) => voi
   }
   const world = new THREE.Matrix4();
   for (const { bounds, local } of sources)
-    visit(box.copy(bounds).applyMatrix4(world.multiplyMatrices(mesh.matrixWorld, local)));
+    visit(
+      box
+        .copy(bounds)
+        .applyMatrix4(local ? world.multiplyMatrices(mesh.matrixWorld, local) : mesh.matrixWorld),
+    );
 }
 
 const layers = new Set([
@@ -44,6 +60,7 @@ export function batchStaticParts(root: THREE.Object3D) {
       mesh.onBeforeRender !== THREE.Mesh.prototype.onBeforeRender ||
       mesh.onAfterRender !== THREE.Mesh.prototype.onAfterRender ||
       mesh.morphTargetInfluences ||
+      mesh.userData.concave ||
       parts.has(mesh)
     )
       return;
