@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { batchStaticParts, forEachContact } from "../app/static-parts.ts";
+import { createOcclusionField } from "../app/indirect-occlusion.ts";
 import { buildHouse } from "../lib/model.mjs";
 import spec from "../lib/house.json" with { type: "json" };
 
@@ -55,5 +56,36 @@ test("hall jambs have one surface each and the opening retains the surveyed widt
     const hits = ray.intersectObjects(walls, false);
     assert.equal(hits.length, 1);
     assert.ok(Math.abs(hits[0].distance - gap.width / 2) < 1e-5);
+  }
+});
+
+test("indirect clearance follows the nearest solid and clears when the layer is hidden", () => {
+  for (const full of [true, false]) {
+    const field = createOcclusionField(
+      new THREE.Vector3(-1, 0, -1),
+      new THREE.Vector3(0.5, 0.5, 0.5),
+      full,
+    );
+    field.clear();
+    const { width, height, depth, data } = field.texture.image;
+    const at = (x, y, z) => data[(z * height + y) * width + x];
+    const mid = Math.floor(width / 2);
+    const wall = new THREE.Box3(new THREE.Vector3(-0.1, 0, -1), new THREE.Vector3(0.1, 2, 1));
+    field.add(wall);
+    assert.equal(at(mid, mid, mid), 0);
+    assert.equal(at(0, mid, mid), 255);
+    assert.ok(at(mid + 2, mid, mid) > 0 && at(mid + 2, mid, mid) < 255);
+    const shelf = new THREE.Box3(new THREE.Vector3(-1, 0.94, -1), new THREE.Vector3(1, 1.06, 1));
+    field.add(shelf);
+    const forward = data.slice();
+    field.clear();
+    field.add(shelf);
+    field.add(wall);
+    assert.deepEqual(data, forward);
+    assert.equal(at(0, mid, mid), 0);
+    assert.equal(at(0, 0, depth - 1), 255);
+    field.clear();
+    assert.ok(data.every((value) => value === 255));
+    field.texture.dispose();
   }
 });

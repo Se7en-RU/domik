@@ -275,32 +275,55 @@ export function installCurtainPockets(
     const overlap = Math.min((right - left) * 0.21, upper ? 0.25 : 0.49);
     const width = Math.min((end - start) * 0.34, (end - start - (right - left)) / 2 + overlap);
     const folds = Math.max(3, Math.round(width / 0.09));
+    // Reuse the same number of rows, concentrating detail at the heading and hem.
+    const levels = [
+      0, 0.012, 0.02, 0.027, 0.08, 0.15, 0.25, 0.36, 0.48, 0.61, 0.74, 0.85, 0.94, 0.978, 0.982,
+      0.986, 1,
+    ];
     const cols = folds * 12,
-      rows = 16;
+      rows = levels.length - 1;
     for (const side of [1, -1]) {
       const edge = side === 1 ? start : end;
       const first = xyz.length / 3;
       for (let j = 0; j <= rows; j++) {
-        const t = j / rows;
+        const t = levels[j];
+        const seam = j === 2 || j === rows - 2;
+        const gather = THREE.MathUtils.smoothstep(t, 0, 0.24);
         for (let i = 0; i <= cols; i++) {
           const u = i / cols;
           const phase =
-            u * folds * 2 * Math.PI + 0.35 * Math.sin(7 * u + side) + 0.25 * t * Math.sin(14 * u);
-          const fold = Math.cos(phase);
+            u * folds * 2 * Math.PI +
+            0.54 * Math.sin(9 * u + side + 1.3 * t) +
+            0.25 * Math.sin(16 * u - 2 * t) +
+            0.66 * t * Math.sin(10 * u + side);
+          const wave = Math.cos(phase);
+          const fold = wave + 0.13 * Math.sin(phase * 2);
           const x = edge + side * u * width * (0.94 + 0.06 * t);
           // Draw the cloth into the gap behind the lamp, and
           // behind the nursery changing table. Keep it ahead of radiators.
-          let d = rail + fold * (upper ? 0.016 : 0.026);
-          const gather = THREE.MathUtils.smoothstep(t, 0, 0.24);
-          if (guest && x > 3.97) d = THREE.MathUtils.lerp(d, 0.017 + 0.009 * fold, gather);
-          if (child && x > 2.7) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
-          if (child && x < 0.85) d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather);
+          let d =
+            rail +
+            fold * (upper ? 0.016 : 0.026) * (0.82 + 0.18 * t) +
+            0.005 * Math.sin(11 * u + side) * Math.sin(t * Math.PI);
+          if (guest)
+            d = THREE.MathUtils.lerp(
+              d,
+              0.017 + 0.009 * fold,
+              gather * THREE.MathUtils.smoothstep(x, 3.82, 3.97),
+            );
+          if (child) {
+            const tuck =
+              1 - THREE.MathUtils.smoothstep(x, 0.85, 1) + THREE.MathUtils.smoothstep(x, 2.55, 2.7);
+            d = THREE.MathUtils.lerp(d, 0.14 + 0.018 * fold, gather * tuck);
+          }
+          if (seam) d -= 0.0015;
           const v = point(x, d, upper ? pocketRise - 0.026 : 0.003);
           const top = v.y;
           const bottom = 0.045 + 0.007 * Math.sin(phase + 0.3);
           xyz.push(v.x, THREE.MathUtils.lerp(top, bottom, t), v.z);
           uv.push(u * width * 1.6, (1 - t) * (top - bottom));
-          const value = (0.83 + 0.17 * fold) * (i < 2 || i > cols - 2 || j === rows ? 0.91 : 1);
+          const value =
+            (0.81 + 0.19 * wave) * (i < 2 || i > cols - 2 || seam || j === rows ? 0.91 : 1);
           tints.push(value, value, value);
           if (i < cols && j < rows) {
             const a = first + j * (cols + 1) + i,

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { prepareHouseFinishes } from "./house-finishes";
+import { fitRadiators, prepareHouseFinishes } from "./house-finishes";
 import { buildHouse, polygonArea } from "../lib/model.mjs";
 import originalSpec from "../lib/house.json";
 import { createFlushDoors } from "./flush-doors";
@@ -303,6 +303,7 @@ export const Scene = React.memo(function Scene({
     poster.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const office = createOfficeReference(spec, poster);
     const garage = createGarageReference(spec, root);
+    fitRadiators(root, spec);
     const garageWallsFinish = createGarageWallFinish(spec);
     floors[1].add(garageWallsFinish, garage.gate);
     garage.furniture.traverse((object) => {

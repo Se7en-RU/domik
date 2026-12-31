@@ -44,12 +44,55 @@ export function mapPorcelainUV(mesh: THREE.Mesh, floorRoot: THREE.Object3D, fini
 }
 
 const atlas = new Map<Porcelain, { maps: ReturnType<typeof makeMaps>; refs: number }>();
+// Seamless mineral variation shared by albedo, roughness and normal maps.
+// Interpolate a few small periodic lattices once, outside the render loop.
+function stoneGrain(size: number, aspect: number) {
+  const grain = new Float32Array(size * size);
+  let seed = 12379;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2147483648 - 1;
+  }
+  for (const [cols, gain] of [
+    [5, 0.5],
+    [12, 0.3],
+    [32, 0.19],
+    [82, 0.115],
+    [190, 0.08],
+  ]) {
+    const rows = Math.max(2, Math.round(cols * aspect));
+    const values = Float32Array.from({ length: cols * rows }, random);
+    for (let y = 0; y < size; y++) {
+      const v = (y * rows) / size,
+        j = Math.floor(v),
+        f = v - j,
+        dy = f * f * (3 - 2 * f);
+      const a = j * cols,
+        b = ((j + 1) % rows) * cols;
+      for (let x = 0; x < size; x++) {
+        const u = (x * cols) / size,
+          i = Math.floor(u),
+          t = u - i,
+          dx = t * t * (3 - 2 * t);
+        const next = (i + 1) % cols;
+        const lo = values[a + i] + (values[a + next] - values[a + i]) * dx;
+        const hi = values[b + i] + (values[b + next] - values[b + i]) * dx;
+        grain[y * size + x] += gain * (lo + (hi - lo) * dy);
+      }
+    }
+  }
+  return grain;
+}
+
 function makeMaps(finish: Porcelain) {
   const size = 512,
     [w, h] = profiles[finish].size,
     px = new Uint8Array(4 * size * size),
     normal = new Uint8Array(px.length),
     rough = new Uint8Array(px.length);
+  const glazed = finish === "boiler-wall";
+  const grain = stoneGrain(size, h / w);
+  const relief = glazed ? 8 : 32;
   const smooth = (x: number) => {
     const a = Math.max(0, Math.min(1, x));
     return a * a * (3 - 2 * a);
@@ -65,19 +108,26 @@ function makeMaps(finish: Porcelain) {
       const edge = Math.min(ex, ez);
       const joint = 1 - smooth((edge - 0.0008) / 0.0018);
       const bevel = (1 - smooth((edge - 0.0013) / 0.0018)) * smooth(edge / 0.0013);
-      const noise =
-        Math.sin(6 * Math.PI * u + Math.sin(4 * Math.PI * v)) * 0.3 +
-        Math.cos(3 * Math.PI * v + Math.sin(2 * Math.PI * u)) * 0.27 +
-        Math.sin(19 * Math.PI * u + 8 * Math.PI * v) * 0.13;
-      const k = 4 * (x + y * size),
+      const index = x + y * size;
+      const noise = grain[index];
+      const pore = grain[y * size + ((x + 1) % size)] - noise;
+      const vertical = grain[((y + 1) % size) * size + x] - noise;
+      const k = 4 * index,
         salt = Math.floor(u) + 2 * Math.floor(v);
-      const tone = 245 + (finish === "boiler-wall" ? 1.5 : 5.0) * noise + [0, 2, -1, 1][salt];
+      const strata = 1 - smooth(Math.abs(noise + 0.21) / 0.063);
+      const tone = Math.min(
+        255,
+        244 + (glazed ? 3 : 19) * noise - (glazed ? 0 : 4) * strata + [0, 2, -1, 1][salt],
+      );
       const g = Math.round(THREE.MathUtils.lerp(tone, finish === "boiler-wall" ? 197 : 196, joint));
       px.set([g, g, g, 255], k);
       const dx = ex < ez ? (fx < 0.5 ? -1 : 1) * bevel : 0,
         dy = ez <= ex ? (fz < 0.5 ? -1 : 1) * bevel : 0;
-      normal.set([128 + dx * 45, 128 + dy * 45, 247, 255], k);
-      rough.set([0, Math.round(209 + 42 * joint + noise * 5), 0, 255], k);
+      normal.set([128 + dx * 45 - relief * pore, 128 + dy * 45 - relief * vertical, 254, 255], k);
+      rough.set(
+        [0, Math.min(255, Math.round(210 + 40 * joint - noise * (glazed ? 5 : 38))), 0, 255],
+        k,
+      );
     }
   const tex = (data: Uint8Array, color = false) => {
     const t = new THREE.DataTexture(data, size, size);

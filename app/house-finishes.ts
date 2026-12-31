@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { roomWallFaces } from "../lib/dimensions.mjs";
 import type model from "../lib/house.json";
 import { configureThinGlazing } from "./window-glazing";
 import { configureHouseMaterial } from "./realistic-materials";
@@ -99,4 +100,47 @@ export function prepareHouseFinishes(root: THREE.Object3D, spec: typeof model) {
   });
 
   return rooms;
+}
+
+// Fit after the office replacement and the garage height adjustment. The survey
+// records nominal depths, but the back row of tubes stops short of that envelope.
+export function fitRadiators(root: THREE.Object3D, spec: typeof model) {
+  const faces = roomWallFaces(spec);
+  for (const item of spec.furniture.items) {
+    if (!item.kind.startsWith("radiator-")) continue;
+    const radiator = root.getObjectByName(item.id);
+    if (!radiator) continue;
+    const { x, z } = radiator.position;
+    const yaw = radiator.rotation.y;
+    let wall,
+      distance = 0.25;
+    for (const face of faces) {
+      if (face.roomId !== item.roomId) continue;
+      const [nx, nz] = face.normal;
+      if (Math.abs(nx * Math.sin(yaw) + nz * Math.cos(yaw)) < 0.999) continue;
+      const dx = x - face.a[0],
+        dz = z - face.a[1];
+      const gap = nx * dx + nz * dz;
+      const along = dx * (face.b[0] - face.a[0]) + dz * (face.b[1] - face.a[1]);
+      if (gap < 0 || gap >= distance || along < 0 || along > face.length ** 2) continue;
+      distance = gap;
+      wall = face;
+    }
+    if (!wall) continue;
+
+    const bounds = new THREE.Box3();
+    for (const part of radiator.children) {
+      if (!(part instanceof THREE.Mesh)) continue;
+      part.updateMatrix();
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      bounds.union(part.geometry.boundingBox.clone().applyMatrix4(part.matrix));
+    }
+    if (bounds.isEmpty()) continue;
+    // Allow for the thin paint meshes. Face the raised ribs into the room.
+    const delta = 0.002 - bounds.min.z - distance;
+    const [nx, nz] = wall.normal;
+    radiator.rotation.y = Math.atan2(nx, nz);
+    radiator.position.x += nx * delta;
+    radiator.position.z += nz * delta;
+  }
 }

@@ -1,3 +1,4 @@
+import { createOcclusionField, indirectVisibility } from "./indirect-occlusion";
 import { forEachContact } from "./static-parts";
 import { pointInPolygon } from "../lib/dimensions.mjs";
 import { lit, times, type Lighting } from "./sun";
@@ -81,11 +82,16 @@ export function createWindowLighting(
   contacts.generateMipmaps = true;
   contacts.minFilter = THREE.LinearMipmapLinearFilter;
   contacts.magFilter = THREE.LinearFilter;
+  // No volume allocation or upload until the first walkthrough.
+  const clearance: { value: THREE.Data3DTexture | null } = { value: null };
+  let fieldAO: ReturnType<typeof createOcclusionField> | undefined;
   let dirty = true;
   function bakeContacts(root: THREE.Object3D, upper: number) {
     if (!dirty) return;
     dirty = false;
     pixels.fill(0);
+    const ao = (fieldAO ??= createOcclusionField(origin, scale, full));
+    ao.clear();
     const dx = 1 / (size * scale.x),
       dz = 1 / (size * scale.z);
     root.updateMatrixWorld(true);
@@ -93,10 +99,16 @@ export function createWindowLighting(
       if (!(mesh instanceof THREE.Mesh) || !mesh.castShadow) return;
       const { kind, floor } = mesh.userData;
       const wall = kind === "wall";
-      if (!wall && kind !== "furniture" && kind !== "equipment") return;
+      if (!wall && kind !== "furniture" && kind !== "equipment" && kind !== "bathroom-installation")
+        return;
       forEachContact(mesh, (box) => {
         const { min, max } = box;
         const gap = Math.max(0, min.y - (floor === 2 ? upper : 0));
+        // A solid bounding box would also shade the walkable corner inside
+        // the L-shaped worktop. Only keep the floor footprint of a tub.
+        if (mesh.userData.concave) {
+          if (gap > 0.02) return;
+        } else if (!mesh.material.transparent) ao.add(box);
         if (gap > 0.9 || max.y - min.y < 0.018) return;
         const narrow = Math.min(max.x - min.x, max.z - min.z);
         if (wall && narrow > 0.5) return;
@@ -118,6 +130,8 @@ export function createWindowLighting(
       });
     });
     contacts.needsUpdate = true;
+    clearance.value = ao.texture;
+    ao.texture.needsUpdate = true;
   }
   // r180 evaluates the complete BRDF even outside the range of a light.
   // Skip those evaluations and limit finite fixtures in surface space.
@@ -172,6 +186,7 @@ export function createWindowLighting(
       prior.call(this, shader, renderer);
       Object.assign(shader.uniforms, {
         walkLight: active,
+        indirectClearance: clearance,
         floorContacts: { value: contacts },
         isFloorFinish: { value: floor },
         windowField: volume,
@@ -187,8 +202,9 @@ export function createWindowLighting(
         uniform bool walkLight, isFloorFinish;
         uniform sampler2D floorContacts,lampMap;
         uniform vec3 skyTint,bounceColor;
-        uniform highp sampler3D windowField,floorBounce;
+        uniform highp sampler3D windowField,floorBounce,indirectClearance;
         uniform vec3 fieldOrigin,fieldScale;
+        ${indirectVisibility}
       ` +
         shader.fragmentShader
           .replace(
@@ -247,6 +263,9 @@ export function createWindowLighting(
             vec3 bounced=vec3(1.,.88,.75)*bounceCos*bounce.a*bounce.a*17.0
               +vec3(1.,.95,.87)*fill;
             reflectedLight.indirectDiffuse+=BRDF_Lambert(material.diffuseColor)*(sky*skyTint+bounced*bounceColor);
+            float shelter = domikVisibility(coord, nonPerturbedNormal * mat3(viewMatrix));
+            reflectedLight.indirectDiffuse *= shelter;
+            reflectedLight.indirectSpecular *= sqrt(shelter);
             if(isFloorFinish){
               vec2 occlusion = texture2D(floorContacts,coord.xz).rg;
               float visibility = 1. - (worldP.y > 1.5 ? occlusion.g : occlusion.r);
@@ -331,6 +350,7 @@ export function createWindowLighting(
     dispose() {
       group.removeFromParent();
       keys.forEach((k) => k.dispose());
+      fieldAO?.texture.dispose();
       contacts.dispose();
       lampMap.dispose();
       for (const bounce of bounces.values()) bounce.dispose();

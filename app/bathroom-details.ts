@@ -1,3 +1,4 @@
+import { rememberContactParts } from "./static-parts";
 import * as THREE from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -174,7 +175,6 @@ export function bathroomDetails(
       const mid = x,
         length = d + 0.004;
       box(tile, mid, 0.324, front - 0.033, length, 0.53, 0.068);
-      box(white, mid, 0.595, front - 0.035, length, 0.014, 0.078, 0.004);
       box(led, mid, 0.055, front - 0.048, length - 0.024, 0.009, 0.012);
       box(tile, mid, 0.031, front - 0.005, length, 0.062, 0.012);
       add(
@@ -309,6 +309,7 @@ export function bathroomDetails(
       // The merged shower fittings span the entire stall. Their bounding
       // box would bake a solid rectangular contact shadow across the tile.
       m.castShadow = !material.transparent && material !== led && item.kind !== "shower";
+      if (m.castShadow && geos.length > 1) rememberContactParts(m, geos);
       m.receiveShadow = !material.transparent;
       group.add(m);
       if (material === tile) mapPorcelainUV(m, floor, "bath-wall");
