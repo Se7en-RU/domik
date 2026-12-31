@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { configureHouseMaterial } from "./realistic-materials";
+import { cushionGeometry } from "./upholstery";
 import { vanityBowl } from "./vanity";
 
 const sofaIds = new Set(["F1-FUR-SOFA", "F1-FUR-ARMCHAIR"]);
@@ -70,25 +71,7 @@ function workshop(parent: THREE.Group) {
       finish,
     );
   }
-  function tube(
-    material: THREE.MeshStandardMaterial,
-    points: THREE.Vector3[],
-    radius: number,
-    closed = false,
-    segments = 28,
-  ) {
-    return put(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3(points, closed),
-        segments,
-        radius,
-        6,
-        closed,
-      ),
-      material,
-    );
-  }
-  return { put, box, tube };
+  return { put, box };
 }
 
 function roundedLoop(w: number, d: number, r: number, n = 6): THREE.Vector2[] {
@@ -101,34 +84,22 @@ function roundedLoop(w: number, d: number, r: number, n = 6): THREE.Vector2[] {
   });
 }
 
-function softSeam(
-  w: number,
-  h: number,
-  d: number,
-  r: number,
-  x: number,
-  y: number,
-  z: number,
-  vertical = false,
-) {
-  return roundedLoop(w, vertical ? h : d, r).map((p) =>
-    vertical ? new THREE.Vector3(x + p.x, y + p.y, z) : new THREE.Vector3(x + p.x, y, z + p.y),
-  );
-}
-
 function seating(parent: THREE.Group, w: number, h: number, d: number) {
-  const { box, tube } = workshop(parent);
+  const { box, put } = workshop(parent);
   const fabric = mat(0x80978d, 0.88);
   const seat = mat(0xd0cdc0, 0.89);
-  const piping = mat(0x768980, 0.93);
+  seat.vertexColors = true;
   const toss = mat(0x9b947c, 0.93);
+  toss.vertexColors = true;
   const timber = mat(0x614d39, 0.77);
   const feet = 0.085;
   const arm = Math.min(0.165, w * 0.22);
   for (const x of [-w * 0.4, w * 0.4])
     for (const z of [-d * 0.37, d * 0.37])
       box(timber, x, feet / 2, z, 0.064, feet, 0.064, 0.009, "joinery");
-  box(fabric, 0, 0.187, 0, w - 0.024, 0.23, d - 0.029, 0.055, "cloth");
+  const deckTop = 0.302,
+    seatTop = 0.466;
+  box(fabric, 0, (feet + deckTop) / 2, 0, w - 0.024, deckTop - feet, d - 0.029, 0.055, "cloth");
   box(fabric, 0, h * 0.51, -d / 2 + 0.081, w - 0.018, h * 0.95, 0.162, 0.051, "cloth");
   for (const x of [-w / 2 + arm / 2, w / 2 - arm / 2]) {
     box(fabric, x, h * 0.397, 0.015, arm, h * 0.67, d - 0.032, 0.057, "cloth");
@@ -138,37 +109,36 @@ function seating(parent: THREE.Group, w: number, h: number, d: number) {
   const cushionDepth = d - 0.235;
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * pitch;
-    box(seat, x, h * 0.476, 0.069, pitch - 0.014, 0.138, cushionDepth, 0.052, "cloth");
-    tube(
-      piping,
-      softSeam(pitch - 0.037, 0, cushionDepth - 0.025, 0.07, x, h * 0.49, 0.069),
-      0.0025,
-      true,
-      32,
-    );
-    const back = box(
+    const pad = put(
+      cushionGeometry(pitch - 0.009, cushionDepth, seatTop - deckTop, "seat", i * 1.7),
       seat,
       x,
-      h * 0.729,
-      -d / 2 + 0.177,
-      pitch - 0.019,
-      h * 0.294,
-      0.152,
-      0.059,
+      (deckTop + seatTop) / 2,
+      0.069,
       "cloth",
     );
-    if (back) back.rotation.x = -0.115;
-    tube(
-      piping,
-      softSeam(pitch - 0.048, h * 0.255, 0, 0.061, x, h * 0.729, -d / 2 + 0.25, true),
-      0.0023,
-      true,
-      28,
+    pad.rotation.x = -Math.PI / 2;
+    const height = h - seatTop - 0.025;
+    const back = put(
+      cushionGeometry(pitch - 0.014, height, 0.192, "back", i * 2.35 + 0.3),
+      seat,
+      x,
+      seatTop + height / 2 - 0.022,
+      -d / 2 + 0.24,
+      "cloth",
     );
+    back.rotation.x = -0.14;
   }
   if (count > 1) {
-    const pillow = box(toss, w * 0.296, h * 0.665, -d * 0.148, 0.36, 0.295, 0.135, 0.065, "cloth");
-    if (pillow) pillow.rotation.set(-0.2, 0.29, -0.19);
+    const pillow = put(
+      cushionGeometry(0.405, 0.357, 0.174, "pillow", 1.3),
+      toss,
+      w * 0.296,
+      seatTop + 0.143,
+      -d * 0.044,
+      "cloth",
+    );
+    pillow.rotation.set(-0.31, 0.21, -0.19);
   }
 }
 

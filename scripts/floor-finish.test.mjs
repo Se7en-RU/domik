@@ -10,6 +10,7 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `
       export {createOfficeWalls,officeDesign,createOfficeReference,finishOfficeRadiator} from "./app/office-reference";
+      export { fitRadiators } from "./app/house-finishes";
       export { detailLivingKitchenFurniture } from "./app/furniture-detail";
       export { applyKitchenReference } from "./app/kitchen-reference";
       export { forEachContact } from "./app/static-parts";
@@ -569,4 +570,33 @@ test("office shelf light follows the cabinet and separate shelves leave open spa
     });
   }
   assert.equal(shelves, 25);
+});
+
+test("Radiator backs follow the finished walls without changing height or window alignment", () => {
+  const { root } = buildHouse(spec);
+  const { fitRadiators, finishOfficeRadiator, roomWallFaces } = module.exports;
+  finishOfficeRadiator(root);
+  const faces = roomWallFaces(spec);
+  const items = spec.furniture.items.filter((item) => item.kind.startsWith("radiator-"));
+  const heights = items.map((item) => root.getObjectByName(item.id).position.y);
+  fitRadiators(root, spec);
+  fitRadiators(root, spec);
+  root.updateMatrixWorld(true);
+  for (const [i, item] of items.entries()) {
+    const radiator = root.getObjectByName(item.id);
+    const box = new THREE.Box3().setFromObject(radiator, true);
+    const front = radiator.getWorldDirection(new THREE.Vector3());
+    const [x, z] = item.position;
+    assert.equal(radiator.position.y, heights[i]);
+    assert.ok(
+      faces.some(({ roomId, a, normal: [nx, nz] }) => {
+        if (roomId !== item.roomId || nx * front.x + nz * front.z < 0.999) return false;
+        const back = (nx > 0 ? box.min.x : box.max.x) * nx + (nz > 0 ? box.min.z : box.max.z) * nz;
+        const gap = back - nx * a[0] - nz * a[1];
+        const shift = (radiator.position.x - x) * nz - (radiator.position.z - z) * nx;
+        return gap > 0 && gap <= 0.0021 && Math.abs(shift) < eps;
+      }),
+      item.id,
+    );
+  }
 });
